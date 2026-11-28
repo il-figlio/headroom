@@ -8,6 +8,17 @@ download.
 
 ## [Unreleased]
 
+### Fixed
+- An install from before 0.9.0 whose history couldn't move on its first
+  launch of this version is no longer treated as a new install, so it keeps
+  Limits on and doesn't see the welcome window.
+- A folder named `log.md` in `~/Library/Application Support/Headroom` (which
+  another app could keep there) always counts as not Headroom's. Before, the
+  answer could depend on an unrelated earlier error and hold up the history
+  move.
+- A Limits reading whose sign-in went away while it was being fetched (for
+  example after turning off Keychain use) is no longer shown or saved.
+
 ## [0.9.0] - 2026-11-28
 
 ### Added
