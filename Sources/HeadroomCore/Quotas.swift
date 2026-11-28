@@ -204,9 +204,33 @@ public enum QuotaSources {
 
     /// "Use Claude Code's Keychain sign-in" was turned off: the Claude Code
     /// source drops a Keychain token and the reading fetched with it now.
-    /// File sign-ins and other sources are untouched.
-    public static func forgetKeychainSignIn() {
-        for case let claude as ClaudeQuotaSource in shared { claude.forgetKeychainSignIn() }
+    /// File sign-ins and other sources are untouched. Returns true when the
+    /// Claude Code reading being shown may have been fetched with the
+    /// Keychain token, so the caller takes it off the card and out of the
+    /// cache too (`claudeCodeReadingID`).
+    @discardableResult
+    public static func forgetKeychainSignIn() -> Bool {
+        keychainForgets.increment()
+        var mayBeShown = false
+        for case let claude as ClaudeQuotaSource in shared where claude.forgetKeychainSignIn() { mayBeShown = true }
+        return mayBeShown
+    }
+
+    /// The id of the reading from Claude Code's own sign-in (named Ante
+    /// accounts carry their account name).
+    public static let claudeCodeReadingID = AgentKind.claude.rawValue
+
+    private static let keychainForgets = Counter()
+    /// How many times Keychain use has been turned off. A poll compares the
+    /// value from before its fetch with the one at landing: if it moved, the
+    /// Claude Code reading it carries may be a Keychain one and is dropped.
+    public static var keychainForgetCount: Int { keychainForgets.value }
+
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+        func increment() { lock.lock(); count += 1; lock.unlock() }
     }
 
     /// Replaces the Claude Code reading's stale error while a retry runs.
@@ -335,6 +359,16 @@ public enum QuotaCache {
         let merged = QuotaMerge.merge(previous: load(url), fresh: readings)
         guard let data = try? JSONEncoder().encode(merged) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// Takes the readings with these ids out of the cache file, deleting it
+    /// when none is left. A missing or unreadable file is fine.
+    public static func drop(_ ids: Set<String>, at url: URL) {
+        let cached = load(url)
+        let kept = cached.filter { !ids.contains($0.id) }
+        guard kept.count != cached.count else { return }
+        guard !kept.isEmpty, let data = try? JSONEncoder().encode(kept) else { return remove(url) }
         try? data.write(to: url, options: .atomic)
     }
 

@@ -537,14 +537,21 @@ final class MemoryMonitor: ObservableObject {
         Task.detached { [weak self] in
             // A forget from switching Limits off must not run during this fetch.
             await QuotaSources.forgettingFinished()
+            let keychainForgets = QuotaSources.keychainForgetCount
             let fetched = await QuotaFetcher.fetchAll(home: home)
             // The sign-ins can go while the fetch runs; don't show or cache
             // a reading whose sign-in is gone, or anything when none is left.
             let remaining = QuotaSources.credentialed(home: home)
-            let readings = QuotaMerge.keep(fetched, stillOfferedBy: remaining)
+            let offered = QuotaMerge.keep(fetched, stillOfferedBy: remaining)
             let stillPresent = !remaining.isEmpty
             await MainActor.run { [weak self] in
                 guard let self else { return }
+                // Keychain use was turned off while this poll ran (the switch
+                // is handled on main, like this landing): its Claude Code
+                // reading may be a Keychain one. The poll that follows the
+                // switch shows what a file sign-in gives.
+                let readings = QuotaSources.keychainForgetCount == keychainForgets ? offered
+                    : offered.filter { $0.id != QuotaSources.claudeCodeReadingID }
                 // Limits was turned off while this poll ran: drop it.
                 var merged: [QuotaReading]?
                 if AppPreferences.shared.limitsEnabled {
@@ -566,6 +573,17 @@ final class MemoryMonitor: ObservableObject {
                 self.quotaFetchFinished(merged, signInsGone: signInsGone)
             }
         }
+    }
+    /// Main thread. Keychain use was turned off and the Claude Code reading
+    /// on the card may have been fetched with the Keychain token: it leaves
+    /// the card and the cache file now. Otherwise a file sign-in that is
+    /// expired would keep those values on screen, dimmed, under its error.
+    /// Enqueued from main, so it keeps its place among the polls' saves.
+    func dropClaudeCodeReading() {
+        guard !isPreview else { return }
+        let id = QuotaSources.claudeCodeReadingID
+        quotas.removeAll { $0.id == id }
+        queue.async { QuotaCache.drop([id], at: Self.quotaCacheURL) }
     }
     /// Main thread. Hosts resize to fit (or drop) the Limits card.
     private func setQuotaSourcesPresent(_ present: Bool) {

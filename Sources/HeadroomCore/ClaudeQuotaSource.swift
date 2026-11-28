@@ -157,7 +157,13 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
     /// come (the source isn't polled without another sign-in). A file
     /// sign-in's token and readings are kept. A fetch that is using a
     /// Keychain token as the setting goes off drops what it got on landing.
-    public func forgetKeychainSignIn() {
+    ///
+    /// Returns true unless the last good reading is known to come from a
+    /// file sign-in: the Claude Code reading on screen or in the cache may
+    /// then have been fetched with the Keychain token (it may also date from
+    /// an earlier launch, whose origin isn't known) and must go as well.
+    @discardableResult
+    public func forgetKeychainSignIn() -> Bool {
         lock.lock(); defer { lock.unlock() }
         if cachedCredentials?.origin == .keychain {
             cachedCredentials = nil
@@ -167,6 +173,7 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
             lastGoodOrigin = nil
             state.dropLastGood()
         }
+        return lastGoodOrigin == nil
     }
 
     /// Checks only: the origin of the cached credential, if any.

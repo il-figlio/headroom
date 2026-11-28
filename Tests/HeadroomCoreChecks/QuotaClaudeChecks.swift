@@ -355,7 +355,7 @@ private let signedInAt = Date(timeIntervalSince1970: 1_700_000_000)
 
     allowed.on = false
     let calls = keychain.calls
-    claude.forgetKeychainSignIn()
+    #expect(claude.forgetKeychainSignIn(), "the reading on the card was a Keychain one and must go too")
     #expect(claude.cachedOrigin == nil, "dropped without waiting for a fetch")
     #expect(keychain.calls == calls, "forgetting doesn't touch the Keychain")
 
@@ -377,7 +377,7 @@ private let signedInAt = Date(timeIntervalSince1970: 1_700_000_000)
     #expect(await claude.fetch(home: home.url).plan == "Max")
     #expect(claude.cachedOrigin == .claudeFile)
 
-    claude.forgetKeychainSignIn()
+    #expect(!claude.forgetKeychainSignIn(), "a file sign-in's reading stays on the card")
     #expect(claude.cachedOrigin == .claudeFile)
     failing.on = true
     let dimmed = await claude.fetch(home: home.url)
@@ -385,6 +385,13 @@ private let signedInAt = Date(timeIntervalSince1970: 1_700_000_000)
             "the file sign-in's last good reading is still replayed")
     #expect(http.requests.allSatisfy { $0.1["Authorization"] == "Bearer file-new" })
     #expect(keychain.secretReads == 0)
+}
+
+/// Before the first fetch of a launch the card shows the cached reading, and
+/// nothing says which sign-in fetched it: it goes with the Keychain setting.
+@Test func turningKeychainUseOffBeforeAnyFetchDropsTheCachedReading() {
+    let claude = ClaudeQuotaSource(keychain: FakeKeychain(), keychainAllowed: { false }, http: FakeHTTP().get)
+    #expect(claude.forgetKeychainSignIn())
 }
 
 @Test func keychainFetchLandingAfterTheSwitchKeepsNothing() async {

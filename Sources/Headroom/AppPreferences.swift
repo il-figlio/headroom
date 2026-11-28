@@ -16,6 +16,9 @@ final class AppPreferences: ObservableObject {
     /// Settled at launch; the welcome window shows at most once per install.
     let showWelcome: Bool
     var changed: (() -> Void)?
+    /// Keychain use was turned off and the Claude Code reading being shown
+    /// may have been fetched with the Keychain token. Called before `changed`.
+    var claudeCodeReadingForgotten: (() -> Void)?
 
     private init() {
         // Screenshot mode never reads or writes preferences, or the Keychain.
@@ -57,7 +60,8 @@ final class AppPreferences: ObservableObject {
         syncQuotaSettings()
         // After the sync, so no new read can reach the Keychain: a token
         // already read from it goes now, not at a fetch that may never come.
-        if !enabled { QuotaSources.forgetKeychainSignIn() }
+        // The reading it may have fetched leaves the card and the cache too.
+        if !enabled, QuotaSources.forgetKeychainSignIn() { claudeCodeReadingForgotten?() }
         changed?()
     }
 

@@ -84,8 +84,10 @@ held in memory and deletes `quota-cache.json`.
   request. The read never shows a Keychain prompt: if macOS would need to
   ask you, it fails quietly and Limits says Claude usage is unavailable.
   **Use Claude Code's Keychain sign-in** in Settings → Limits (on by
-  default) turns Keychain use off entirely, and turning it off drops a
-  token that came from the Keychain right away.
+  default) turns Keychain use off entirely. Turning it off drops a token
+  that came from the Keychain right away, and takes the Claude Code reading
+  off the card and out of the saved readings unless it is known to come
+  from a sign-in file.
 - **Sign-in changes.** Headroom notices a changed sign-in from the
   modification time of the file or Keychain item, without reading the
   secret to check. It notices on the next poll even when the previous token

@@ -130,7 +130,9 @@ Details:
   need to ask for permission, the read fails and Limits shows that Claude
   usage is unavailable. With **Use Claude Code's Keychain sign-in** turned
   off, Headroom doesn't touch the Keychain at all, and turning it off drops
-  a token that came from the Keychain right away.
+  a token that came from the Keychain right away, along with the Claude
+  Code reading on the card and in `quota-cache.json` unless that reading is
+  known to come from a sign-in file.
 - When a sign-in changes (for example, after Claude Code renews it or you
   sign in to a different account), Headroom notices from the file's or
   Keychain item's modification time, without reading the secret to check.

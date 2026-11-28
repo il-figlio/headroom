@@ -18,6 +18,10 @@ download.
   move.
 - A Limits reading whose sign-in went away while it was being fetched (for
   example after turning off Keychain use) is no longer shown or saved.
+- Turning off **Use Claude Code's Keychain sign-in** also takes the Claude
+  Code reading off the Limits card and out of the saved readings, unless it
+  is known to come from a sign-in file. Before, an expired sign-in file
+  could keep the Keychain sign-in's last values on screen.
 
 ## [0.9.0] - 2026-11-28
 
