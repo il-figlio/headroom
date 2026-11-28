@@ -306,6 +306,19 @@ public enum QuotaMerge {
     }
 }
 
+public extension QuotaMerge {
+    /// The readings whose source still has a sign-in. A sign-in can go while
+    /// a poll runs (Keychain use turned off, a file removed); its reading
+    /// must not reach the card or the cache when the poll lands.
+    static func keep(_ readings: [QuotaReading], stillOfferedBy sources: [any QuotaSource]) -> [QuotaReading] {
+        let offered = Set(sources.map { source -> String in
+            if let ante = source as? AnteClaudeQuotaSource { return "\(ante.provider.rawValue)/\(ante.account)" }
+            return source.provider.rawValue
+        })
+        return readings.filter { offered.contains($0.id) }
+    }
+}
+
 /// On-disk copy of the last readings (Monitor keeps it in Application Support)
 /// for instant display after relaunch. It holds plan names, account names
 /// and usage, never a token, and is deleted when Limits is turned off.

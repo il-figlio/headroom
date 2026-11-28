@@ -537,10 +537,12 @@ final class MemoryMonitor: ObservableObject {
         Task.detached { [weak self] in
             // A forget from switching Limits off must not run during this fetch.
             await QuotaSources.forgettingFinished()
-            let readings = await QuotaFetcher.fetchAll(home: home)
+            let fetched = await QuotaFetcher.fetchAll(home: home)
             // The sign-ins can go while the fetch runs; don't show or cache
-            // readings for none.
-            let stillPresent = !QuotaSources.credentialed(home: home).isEmpty
+            // a reading whose sign-in is gone, or anything when none is left.
+            let remaining = QuotaSources.credentialed(home: home)
+            let readings = QuotaMerge.keep(fetched, stillOfferedBy: remaining)
+            let stillPresent = !remaining.isEmpty
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 // Limits was turned off while this poll ran: drop it.
