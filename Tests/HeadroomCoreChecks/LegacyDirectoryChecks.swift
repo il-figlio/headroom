@@ -358,6 +358,63 @@ import Testing
         #expect(!exists(current))
     }
 
+    /// Another app could keep a folder called log.md. It is not this app's
+    /// log, so nothing is pending, nothing moves, and no launch is blocked.
+    @Test func logThatIsAFolderIsNotOurs() throws {
+        let (legacy, current) = try scratch()
+        defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }
+        try write("theirs", "log.md/2026-11.txt", in: legacy)
+        try write("db", "history.sqlite", in: legacy)
+        for _ in 0..<2 {
+            #expect(!HistoryStore.legacyMigrationPending(from: legacy, to: current))
+            #expect(HistoryStore.migrateLegacyDirectory(from: legacy, to: current) == .notNeeded)
+        }
+        #expect(!HistoryStore.legacyLogIsOurs(in: legacy))
+        #expect(text(legacy, "log.md/2026-11.txt") == "theirs")
+        #expect(text(legacy, "history.sqlite") == "db")
+        #expect(!exists(current))
+    }
+
+    /// Opening a folder as a file fails with whatever error number the last
+    /// failed system call left behind, so the answer must not come from it.
+    /// Here nothing fails before the open (the marker and a database exist),
+    /// and the leftover number is one that used to block the move.
+    @Test func logThatIsAFolderDoesNotDependOnALeftoverErrorNumber() throws {
+        let (legacy, current) = try scratch()
+        defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }
+        try write("theirs", "log.md/notes.txt", in: legacy)
+        try write("", HistoryStore.migrationMarker, in: current)
+        try write("new", "history.sqlite", in: current)
+        errno = EIO
+        #expect(HistoryStore.migrateLegacyDirectory(from: legacy, to: current) == .notNeeded)
+        #expect(!exists(current, HistoryStore.migrationMarker))
+        #expect(text(current, "history.sqlite") == "new")
+        #expect(text(legacy, "log.md/notes.txt") == "theirs")
+    }
+
+    /// What tells an existing install from a new one while its files are
+    /// still in the legacy folder. Only this app's readable log counts.
+    @Test func legacyLogIsOursOnlyWithThisAppsHeader() throws {
+        let (legacy, _) = try scratch()
+        let log = legacy.appendingPathComponent("log.md")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: log.path)
+            try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent())
+        }
+        #expect(!HistoryStore.legacyLogIsOurs(in: legacy))              // no folder
+        try write("db", "history.sqlite", in: legacy)
+        #expect(!HistoryStore.legacyLogIsOurs(in: legacy))              // no log
+        try write("# Some other app's notes", "log.md", in: legacy)
+        #expect(!HistoryStore.legacyLogIsOurs(in: legacy))              // another app's log
+        try write("# Headroom", "log.md", in: legacy)
+        #expect(!HistoryStore.legacyLogIsOurs(in: legacy))              // shorter than the header
+        try write("# Headroom observations\n\nUpdated now.", "log.md", in: legacy)
+        #expect(HistoryStore.legacyLogIsOurs(in: legacy))
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: log.path)
+        // Root reads anything; the unreadable case can't be set up there.
+        if access(log.path, R_OK) != 0 { #expect(!HistoryStore.legacyLogIsOurs(in: legacy)) }
+    }
+
     @Test func logOpenErrorsThatMeanNothingIsOurs() {
         func cocoa(_ code: Int, posix: Int32?) -> NSError {
             NSError(domain: NSCocoaErrorDomain, code: code,

@@ -161,11 +161,27 @@ public final class HistoryStore {
         let hasHistory = fm.fileExists(atPath: current.appendingPathComponent(databaseName).path)
             || fm.fileExists(atPath: current.appendingPathComponent("log.md").path)
         guard interrupted || !hasHistory else { return false }
+        let log = legacy.appendingPathComponent("log.md")
+        // A folder named log.md is not a log this app wrote. Opening one
+        // fails with an error that names no cause, so it is ruled out first.
+        var isFolder: ObjCBool = false
+        if fm.fileExists(atPath: log.path, isDirectory: &isFolder), isFolder.boolValue { return false }
         let handle: FileHandle
-        do { handle = try FileHandle(forReadingFrom: legacy.appendingPathComponent("log.md")) }
+        do { handle = try FileHandle(forReadingFrom: log) }
         catch where isNotReadableLog(error) { return false }
         defer { try? handle.close() }
         let prefix = try handle.read(upToCount: legacyLogHeader.utf8.count) ?? Data()
+        return String(decoding: prefix, as: UTF8.self) == legacyLogHeader
+    }
+
+    /// True when the legacy folder holds a log.md this app wrote: the proof
+    /// that a build up to 0.8.0 ran here, also while its files are still
+    /// waiting to move. Any doubt (missing, unreadable, another app's) is
+    /// false, because the answer decides whether Limits starts switched on.
+    public static func legacyLogIsOurs(in legacy: URL = legacyDirectory) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: legacy.appendingPathComponent("log.md")) else { return false }
+        defer { try? handle.close() }
+        guard let prefix = try? handle.read(upToCount: legacyLogHeader.utf8.count) else { return false }
         return String(decoding: prefix, as: UTF8.self) == legacyLogHeader
     }
 

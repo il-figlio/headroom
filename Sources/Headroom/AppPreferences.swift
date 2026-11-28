@@ -27,6 +27,9 @@ final class AppPreferences: ObservableObject {
         let defaults = UserDefaults.standard
         let state = Onboarding.migrate(defaults) {
             Onboarding.isExistingInstall(store: defaults, supportDirectory: HistoryStore.defaultDirectory)
+                // A move that is blocked at launch leaves an existing
+                // install's files in the legacy folder; it is still existing.
+                || HistoryStore.legacyLogIsOurs()
         }
         limitsEnabled = state.limitsEnabled
         claudeKeychainEnabled = defaults.object(forKey: QuotaSettings.claudeKeychainKey) as? Bool ?? true
