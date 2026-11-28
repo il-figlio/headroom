@@ -23,11 +23,13 @@ your Mac, and never deletes anything.
   from GitHub Releases. Download `Headroom-<version>.dmg`, open it, and
   drag `Headroom.app` to the Applications folder. (The `-universal.zip`
   next to it is the archive Headroom's own updater downloads.)
-- **Homebrew** (coming soon):
+- **Homebrew:**
 
   ```sh
   brew install --cask il-figlio/tap/headroom
   ```
+
+  Use the full name. Plain `headroom` is a different app's cask.
 
 Releases are signed with a Developer ID and notarized by Apple.
 
