@@ -202,6 +202,48 @@ private func recentUsageLine() -> Data {
     #expect(second.sessions.first?.lastEventAt == ISO8601DateFormatter().date(from: "2026-11-24T10:00:01Z"))
 }
 
+/// A cutoff persisted by older builds uses the legacy parser's exact Date.
+/// Replaying its last event after an upgrade must not count that event again.
+@Test func agentScanResumeMatchesLegacyFractionalCutoff() throws {
+    let root = try tempDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("legacy-cutoff.jsonl")
+    let previous = "2026-11-24T10:00:00.123456Z"
+    let next = "2026-11-24T10:00:00.124Z"
+    try datedUsageLine(previous).write(to: file)
+    let first = scanner(root).scan(now: now, processes: [])
+    var saved = try #require(first.sessions.first)
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let legacyDate: Date = try #require(formatter.date(from: previous))
+    saved.startedAt = legacyDate
+    saved.lastEventAt = legacyDate
+    let history = root.appendingPathComponent("history")
+    do {
+        let store = try HistoryStore(directory: history, now: now)
+        try store.commitAgentScan(sessions: [saved], offsets: first.offsets, identities: first.identities, usage: first.usage)
+    }
+
+    let replacement = datedUsageLine(previous) + datedUsageLine(next)
+    try replacement.write(to: file, options: .atomic)
+    let store = try HistoryStore(directory: history, now: now)
+    let sessions = try store.loadAgentSessions()
+    let offsets = try store.loadScanOffsets()
+    let identities = try store.loadScanIdentities()
+    let usage = try store.loadAgentUsage(since: now.addingTimeInterval(-86400))
+    #expect(sessions.first?.lastEventAt == saved.lastEventAt)
+    #expect(tokens(usage) == 10)
+
+    let resumed = scanner(root).scan(now: now, previousSessions: sessions, offsets: offsets, identities: identities,
+                                    burn: usage, processes: [])
+    #expect(identities[file.path] != resumed.identities[file.path])
+    #expect(resumed.offsets[file.path] == Int64(replacement.count))
+    #expect(tokens(resumed.usage) == 10)
+    #expect(resumed.sessions.first?.tokens.total == 20)
+    #expect(resumed.sessions.first?.lastEventAt == formatter.date(from: next))
+    try store.commitAgentScan(sessions: resumed.sessions, offsets: resumed.offsets, identities: resumed.identities, usage: resumed.usage)
+    #expect(try tokens(store.loadAgentUsage(since: now.addingTimeInterval(-86400))) == 20)
+}
+
 /// Same recovery for a model-tracking provider: cost and per-model pricing
 /// see only the newer line, and the restart doesn't double the cost.
 @Test func claudeTranscriptRestoredFromCopyKeepsCostOnce() throws {

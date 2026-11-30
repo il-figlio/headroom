@@ -17,6 +17,11 @@ enum AgentLine {
     static func date(_ value: Any?) -> Date? {
         switch value {
         case let s as String:
+            #if arch(arm64)
+            // Keep the shipped parser on Intel and Ventura until exact
+            // resume-cutoff parity can be tested on those runtimes.
+            if #available(macOS 14.0, *), let fast = utcDate(s) { return fast }
+            #endif
             return ISO8601DateFormatter.withFractional.date(from: s) ?? ISO8601DateFormatter.plain.date(from: s)
         case let n as NSNumber:
             let t = n.doubleValue
@@ -24,6 +29,51 @@ enum AgentLine {
         default: return nil
         }
     }
+    // Parse the common UTC form (up to eight fractional digits) without a
+    // formatter round trip through ICU. Keep the legacy millisecond precision
+    // and exact Date values used by resume cutoffs. Other forms fall back.
+    private static let wholeUTC = Date.ISO8601FormatStyle()
+    private static func utcDate(_ value: String) -> Date? {
+        let bytes = value.utf8
+        let length = bytes.count
+        guard (length == 20 || (22...29).contains(length)), bytes.last == 0x5a else { return nil }
+        var year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, millis = 0
+        for (i, byte) in bytes.enumerated() {
+            switch i {
+            case 4, 7: guard byte == 0x2d else { return nil }
+            case 10: guard byte == 0x54 else { return nil }
+            case 13, 16: guard byte == 0x3a else { return nil }
+            case 19: guard byte == (length == 20 ? 0x5a : 0x2e) else { return nil }
+            case length - 1: break // Z checked above
+            default:
+                guard (0x30...0x39).contains(byte) else { return nil }
+                let digit = Int(byte - 0x30)
+                switch i {
+                case 0...3: year = year * 10 + digit
+                case 5...6: month = month * 10 + digit
+                case 8...9: day = day * 10 + digit
+                case 11...12: hour = hour * 10 + digit
+                case 14...15: minute = minute * 10 + digit
+                case 17...18: second = second * 10 + digit
+                case 20: millis += digit * 100
+                case 21: millis += digit * 10
+                case 22: millis += digit
+                default: break
+                }
+            }
+        }
+        // Let the old formatter decide whether to accept unusual dates.
+        guard (2000...2999).contains(year), (1...12).contains(month), day > 0,
+              hour < 24, minute < 60, second < 60 else { return nil }
+        let leap = year.isMultiple(of: 4) && (!year.isMultiple(of: 100) || year.isMultiple(of: 400))
+        let days = month == 2 ? (leap ? 29 : 28) : ([4, 6, 9, 11].contains(month) ? 30 : 31)
+        guard day <= days else { return nil }
+        let whole = length == 20 ? value : String(decoding: bytes.prefix(19), as: UTF8.self) + "Z"
+        guard let parsed = try? wholeUTC.parse(whole) else { return nil }
+        let epochMillis = Int64(parsed.timeIntervalSince1970) * 1000 + Int64(millis)
+        return Date(timeIntervalSince1970: Double(epochMillis) / 1000)
+    }
+
     /// usage-ish dict → TokenUsage. Accepts the common key spellings and
     /// normalises them so the four fields never overlap (`total` adds them).
     ///

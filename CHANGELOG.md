@@ -8,6 +8,13 @@ download.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-11-30
+
+### Changed
+- Agents parses common UTC timestamps faster on Apple Silicon running
+  macOS 14 or later, without changing saved timestamps or token totals.
+  Intel and macOS 13 use the previous parser.
+
 ### Fixed
 - An install from before 0.9.0 whose history couldn't move on its first
   launch of this version is no longer treated as a new install, so it keeps
