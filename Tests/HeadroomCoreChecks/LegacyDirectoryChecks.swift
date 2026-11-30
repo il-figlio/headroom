@@ -360,6 +360,8 @@ import Testing
 
     /// Another app could keep a folder called log.md. It is not this app's
     /// log, so nothing is pending, nothing moves, and no launch is blocked.
+    /// (Here a missing new folder leaves "no such file" behind, which reads
+    /// as not ours even without the folder test; the next check pins that.)
     @Test func logThatIsAFolderIsNotOurs() throws {
         let (legacy, current) = try scratch()
         defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }

@@ -210,9 +210,19 @@ public enum QuotaSources {
     /// cache too (`claudeCodeReadingID`).
     @discardableResult
     public static func forgetKeychainSignIn() -> Bool {
-        keychainForgets.increment()
+        forgetKeychainSignIn(in: shared) { keychainForgets.increment() }
+    }
+
+    /// The count moves only after every source has forgotten. A poll reads
+    /// it before fetching: if it reads the old value, its landing sees the
+    /// change and drops the reading; if it reads the new one, the sources
+    /// have nothing from the Keychain left to hand it. Counting first would
+    /// leave a gap in which a fetch still gets the Keychain reading replayed
+    /// and nothing filters it out.
+    static func forgetKeychainSignIn(in sources: [any QuotaSource], thenCount count: () -> Void) -> Bool {
         var mayBeShown = false
-        for case let claude as ClaudeQuotaSource in shared where claude.forgetKeychainSignIn() { mayBeShown = true }
+        for case let claude as ClaudeQuotaSource in sources where claude.forgetKeychainSignIn() { mayBeShown = true }
+        count()
         return mayBeShown
     }
 

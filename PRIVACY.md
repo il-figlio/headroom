@@ -131,8 +131,8 @@ Details:
   usage is unavailable. With **Use Claude Code's Keychain sign-in** turned
   off, Headroom doesn't touch the Keychain at all, and turning it off drops
   a token that came from the Keychain right away, along with the Claude
-  Code reading on the card and in `quota-cache.json` unless that reading is
-  known to come from a sign-in file.
+  Code reading on the card and in `quota-cache.json`. A reading that came
+  from a sign-in file can go too; the next successful check brings it back.
 - When a sign-in changes (for example, after Claude Code renews it or you
   sign in to a different account), Headroom notices from the file's or
   Keychain item's modification time, without reading the secret to check.

@@ -387,6 +387,24 @@ private let signedInAt = Date(timeIntervalSince1970: 1_700_000_000)
     #expect(keychain.secretReads == 0)
 }
 
+/// A poll tells that the setting went off while it ran from a count. The
+/// count must move only once the source holds nothing from the Keychain.
+@Test func keychainForgetIsCountedAfterTheSourcesForgot() async {
+    let home = Home(); defer { home.remove() }
+    let keychain = FakeKeychain(info: .init(modified: signedInAt), secret: .found(keychainRecord))
+    let allowed = Flag(true)
+    let claude = ClaudeQuotaSource(keychain: keychain, keychainAllowed: { allowed.on }, http: FakeHTTP().get)
+    #expect(await claude.fetch(home: home.url).plan == "Pro")
+    #expect(claude.cachedOrigin == .keychain)
+    allowed.on = false
+    var counted = 0
+    let mayBeShown = QuotaSources.forgetKeychainSignIn(in: [claude]) {
+        counted += 1
+        #expect(claude.cachedOrigin == nil, "counted before the source forgot")
+    }
+    #expect(mayBeShown && counted == 1)
+}
+
 /// Before the first fetch of a launch the card shows the cached reading, and
 /// nothing says which sign-in fetched it: it goes with the Keychain setting.
 @Test func turningKeychainUseOffBeforeAnyFetchDropsTheCachedReading() {

@@ -86,8 +86,8 @@ held in memory and deletes `quota-cache.json`.
   **Use Claude Code's Keychain sign-in** in Settings → Limits (on by
   default) turns Keychain use off entirely. Turning it off drops a token
   that came from the Keychain right away, and takes the Claude Code reading
-  off the card and out of the saved readings unless it is known to come
-  from a sign-in file.
+  off the card and out of the saved readings. A reading that came from a
+  sign-in file can go too; the next successful check brings it back.
 - **Sign-in changes.** Headroom notices a changed sign-in from the
   modification time of the file or Keychain item, without reading the
   secret to check. It notices on the next poll even when the previous token
