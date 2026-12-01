@@ -68,12 +68,12 @@ Notarization uses one of three paths, in this order:
 ./scripts/release.py appcast            # signs with the Keychain key (account org.headroom.app)
 ./scripts/release.py verify --distribution
 # 2. Commit the release (VERSION, notes, changelog) and push main, then tag that commit:
-git tag -s v0.9.0 -m 'Headroom 0.9.0'   # signed annotated tag
-git push origin v0.9.0
+git tag -s v<version> -m 'Headroom <version>'   # signed annotated tag
+git push origin v<version>
 ./scripts/release.py publish --verify-tag   # draft release for the pushed tag, via gh
-gh release edit v0.9.0 --draft=false --latest --verify-tag --repo il-figlio/headroom
+gh release edit v<version> --draft=false --latest --verify-tag --repo il-figlio/headroom
 ./scripts/release.py promote            # downloads and checks the published ZIP; then commit appcast.xml to main
-./scripts/render-cask.py                # dist/releases/v0.9.0/headroom.rb for the tap
+./scripts/render-cask.py                # dist/releases/v<version>/headroom.rb for the tap
 ```
 
 Outputs go to `dist/releases/v<version>/`: `Headroom-<version>-universal.zip` (Sparkle), `Headroom-<version>.dmg` (people; APFS/ULFO with an Applications link), `appcast.xml`, `SHA256SUMS`, `headroom.rb`.
