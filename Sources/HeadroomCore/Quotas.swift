@@ -382,8 +382,8 @@ public enum QuotaCache {
         try? data.write(to: url, options: .atomic)
     }
 
-    /// Deletes the cache file (Limits was turned off). A missing file is fine.
+    /// Deletes the cache file (Limits was turned off). A directory at this path is kept.
     public static func remove(_ url: URL) {
-        try? FileManager.default.removeItem(at: url)
+        _ = unlink(url.path)
     }
 }

@@ -252,9 +252,11 @@ the `Archives` folder. It does so only if the `log.md` there was written by
 this app, because an unrelated app uses the same folder name. A move that
 was interrupted is finished on the next launch, and the move is skipped
 while another copy of Headroom is running. If the new folder already has
-a `quota-cache.json` (a launch whose move couldn't finish saves one when
-Limits is on), the old copy is deleted instead of moved, so it isn't left
-behind.
+a `quota-cache.json` file (a launch whose move couldn't finish saves one
+when Limits is on), the old copy is deleted. A directory by that name
+pauses the move and both paths are kept so the next launch can retry.
+While the move is blocked, turning Limits off or losing the last sign-in
+also clears the app's old cache file.
 
 If `~/Library/Application Support/Headroom` is a file, or its `log.md` is
 missing or can't be read, Headroom treats the folder as not its own and

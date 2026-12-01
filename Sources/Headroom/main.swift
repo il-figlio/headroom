@@ -83,11 +83,11 @@ if migration == .wait {
     exit(0)
 }
 
-// New install or existing one: decided here, from what the last launch left,
-// before a command-line mode below or the app creates history or preferences.
-// Decided later, the files a command-line run creates would make a new
-// install look existing and start it with Limits on and no welcome window.
-Onboarding.settle(UserDefaults.standard)
+// A history command may be the first launch. Settle its onboarding before
+// it creates history files that would make the next launch look like an upgrade.
+if commandLineNeedsHistory {
+    Onboarding.settle(UserDefaults.standard)
+}
 
 if CommandLine.arguments.contains("--scan") {
     do {

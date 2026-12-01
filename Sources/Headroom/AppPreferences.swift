@@ -28,7 +28,8 @@ final class AppPreferences: ObservableObject {
             return
         }
         let defaults = UserDefaults.standard
-        // main.swift settled these before anything could write; this reads them.
+        // The GUI gets here after the single-instance check. History commands
+        // settle the same keys before opening the store in main.swift.
         let state = Onboarding.settle(defaults)
         limitsEnabled = state.limitsEnabled
         claudeKeychainEnabled = defaults.object(forKey: QuotaSettings.claudeKeychainKey) as? Bool ?? true

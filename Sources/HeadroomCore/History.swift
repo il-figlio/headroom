@@ -281,11 +281,17 @@ public final class HistoryStore {
     private static func moveQuotaCache(_ work: inout LegacyMove, from legacy: URL, to current: URL) throws {
         let source = legacy.appendingPathComponent(quotaCacheName)
         let destination = current.appendingPathComponent(quotaCacheName)
-        if work.exists(destination), work.exists(source), !work.isDirectory(source) {
-            try work.remove(source)
-        } else {
-            try work.move(source, to: destination)
+        guard work.exists(source), !work.isDirectory(source) else { return }
+        try work.move(source, to: destination)
+        guard work.exists(source) else { return }
+        guard work.exists(destination), !work.isDirectory(destination) else {
+            // Keep the ownership log and the only cache so the move can retry.
+            work.failed = true
+            return
         }
+        try work.spend()
+        QuotaCache.remove(source)
+        if work.exists(source) { work.failed = true }
     }
 
     /// The saved Limits readings a build up to 0.8.0 left in the legacy

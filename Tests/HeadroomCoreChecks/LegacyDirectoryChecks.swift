@@ -310,6 +310,26 @@ import Testing
         #expect(text(current, "quota-cache.json") == "newer")
     }
 
+    @Test func movesLegacyCacheAfterDestinationDirectoryIsMovedAside() throws {
+        let (legacy, current) = try scratch()
+        defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }
+        try legacyInstall(legacy)
+        let destination = current.appendingPathComponent("quota-cache.json")
+        try write("kept", "quota-cache.json/inside.txt", in: current)
+
+        #expect(HistoryStore.migrateLegacyDirectory(from: legacy, to: current) == .blocked)
+        #expect(text(legacy, "quota-cache.json") == "{}")
+        #expect(exists(legacy, "log.md") && exists(current, marker))
+        QuotaCache.remove(destination)
+        #expect(text(current, "quota-cache.json/inside.txt") == "kept")
+
+        let movedAside = current.appendingPathComponent("other-cache")
+        try FileManager.default.moveItem(at: destination, to: movedAside)
+        #expect(HistoryStore.migrateLegacyDirectory(from: legacy, to: current) == .completed)
+        try expectFullyMoved(legacy, current)
+        #expect(text(current, "other-cache/inside.txt") == "kept")
+    }
+
     /// While a move is blocked, clearing the saved readings (Limits off, no
     /// sign-in left) reaches the legacy copy, but only in a folder that is
     /// provably this app's.
