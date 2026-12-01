@@ -8,6 +8,10 @@ download.
 
 ## [Unreleased]
 
+### Changed
+- The panel and utility windows use a glass backdrop. Reduce Transparency
+  and Increase Contrast use an opaque background.
+
 ### Fixed
 - Running `--scan`, `--capture`, or `--report` before Headroom was ever
   opened no longer makes the first launch treat a new install as an
