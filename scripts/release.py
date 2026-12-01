@@ -366,8 +366,17 @@ def check_developer_id(path):
         raise Failure(f'{path.name} is not Developer ID signed.')
 
 
+def check_bundled_licenses(app):
+    resources = app / 'Contents/Resources'
+    for name, source in (('Headroom-LICENSE', 'LICENSE'), ('Sparkle-LICENSE', 'Resources/Sparkle-LICENSE')):
+        notice = resources / name
+        if not notice.is_file() or notice.read_bytes() != (ROOT / source).read_bytes():
+            raise Failure(f'{app.name} must include an unchanged {name} notice.')
+
+
 def check_signed_app(app, distribution):
     info = check_app_info(app)
+    check_bundled_licenses(app)
     archs = check_universal(app)
     run('codesign', '--verify', '--deep', '--strict', app)
     if distribution:

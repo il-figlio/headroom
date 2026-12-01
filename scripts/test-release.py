@@ -149,6 +149,19 @@ class PublishChecks(unittest.TestCase):
         with self.assertRaisesRegex(release.Failure, 'SUVerifyUpdateBeforeExtraction'):
             release.check_app_info(app)
 
+    def test_app_ships_both_license_notices(self):
+        app = self.notes.parent / 'Headroom.app'
+        resources = app / 'Contents/Resources'
+        resources.mkdir(parents=True)
+        (resources / 'Sparkle-LICENSE').write_bytes((release.ROOT / 'Resources/Sparkle-LICENSE').read_bytes())
+        with self.assertRaisesRegex(release.Failure, 'Headroom-LICENSE'):
+            release.check_bundled_licenses(app)
+        (resources / 'Headroom-LICENSE').write_bytes((release.ROOT / 'LICENSE').read_bytes())
+        release.check_bundled_licenses(app)
+        (resources / 'Sparkle-LICENSE').write_text('Incorrect notice')
+        with self.assertRaisesRegex(release.Failure, 'Sparkle-LICENSE'):
+            release.check_bundled_licenses(app)
+
     def test_non_distribution_dmg(self):
         with patch.object(release, 'check_feed'):
             self.refuses('not Developer ID signed')
