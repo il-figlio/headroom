@@ -208,7 +208,7 @@ final class MemoryMonitor: ObservableObject {
         queue.async { [weak self] in
             guard let self else { return }
             // Off: a cache left by an earlier launch (or an earlier build) goes too.
-            if limitsEnabled { self.loadQuotaCache() } else { QuotaCache.remove(Self.quotaCacheURL) }
+            if limitsEnabled { self.loadQuotaCache() } else { self.savedQuotaCaches.forEach(QuotaCache.remove) }
             do {
                 let store = try self.openStore()
                 let summary = try store.summary()
@@ -583,7 +583,7 @@ final class MemoryMonitor: ObservableObject {
         guard !isPreview else { return }
         let id = QuotaSources.claudeCodeReadingID
         quotas.removeAll { $0.id == id }
-        queue.async { QuotaCache.drop([id], at: Self.quotaCacheURL) }
+        queue.async { [weak self] in self?.savedQuotaCaches.forEach { QuotaCache.drop([id], at: $0) } }
     }
     /// Main thread. Hosts resize to fit (or drop) the Limits card.
     private func setQuotaSourcesPresent(_ present: Bool) {
@@ -595,8 +595,16 @@ final class MemoryMonitor: ObservableObject {
     /// readings and drop what the sources hold in memory (cached token, last
     /// good readings). The next poll waits for that to finish.
     private func forgetQuotas() {
-        QuotaCache.remove(Self.quotaCacheURL)
+        savedQuotaCaches.forEach(QuotaCache.remove)
         QuotaSources.startForgettingCredentials()
+    }
+    /// Queue-confined. Every file that can hold saved readings: the cache,
+    /// and while the move out of the legacy folder is blocked the copy an
+    /// earlier build left there. That copy isn't shown or written, but
+    /// "no saved readings" has to hold for it too; the move would otherwise
+    /// bring it back at a later launch.
+    private var savedQuotaCaches: [URL] {
+        [Self.quotaCacheURL] + (historyMoveBlocked ? [HistoryStore.legacyQuotaCache()].compactMap { $0 } : [])
     }
     /// Queue-confined. After a Claude credential failure, a changed sign-in
     /// file or Keychain item (modification dates only, never the secret)

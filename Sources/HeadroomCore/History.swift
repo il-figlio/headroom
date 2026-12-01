@@ -257,7 +257,7 @@ public final class HistoryStore {
             }
             // A database that is busy belongs to a copy that is still running; a later launch moves it.
             guard try moveDatabase(&work, from: legacy, to: current) else { return .blocked }
-            try work.move(legacy.appendingPathComponent("quota-cache.json"), to: current.appendingPathComponent("quota-cache.json"))
+            try moveQuotaCache(&work, from: legacy, to: current)
             try moveArchives(&work, from: legacy, to: current)
             // A failed rename is retried by the next launch, which needs log.md and the marker in place.
             guard !work.failed else { return .blocked }
@@ -267,6 +267,37 @@ public final class HistoryStore {
             if !work.failed { try work.remove(marker) }
             return work.failed ? .blocked : .completed
         } catch { return .blocked }
+    }
+
+    static let quotaCacheName = "quota-cache.json"
+
+    /// The saved Limits readings move like the other files, unless the new
+    /// folder already has a cache: a launch whose move was blocked saves one
+    /// there when a poll lands. That one is newer, and nothing in the new
+    /// folder is replaced, so the legacy copy is deleted instead. It is a
+    /// cache the next poll rebuilds, and left behind it would stay for good
+    /// with its plan and account names: log.md moves next, and with it the
+    /// only proof that the legacy folder is this app's.
+    private static func moveQuotaCache(_ work: inout LegacyMove, from legacy: URL, to current: URL) throws {
+        let source = legacy.appendingPathComponent(quotaCacheName)
+        let destination = current.appendingPathComponent(quotaCacheName)
+        if work.exists(destination), work.exists(source), !work.isDirectory(source) {
+            try work.remove(source)
+        } else {
+            try work.move(source, to: destination)
+        }
+    }
+
+    /// The saved Limits readings a build up to 0.8.0 left in the legacy
+    /// folder, while they are still there: nil unless the folder is this
+    /// app's (`legacyLogIsOurs`) and holds the file. While a move is blocked,
+    /// whatever clears the saved readings clears this copy too.
+    public static func legacyQuotaCache(in legacy: URL = legacyDirectory) -> URL? {
+        let cache = legacy.appendingPathComponent(quotaCacheName)
+        var isFolder: ObjCBool = false
+        guard legacyLogIsOurs(in: legacy),
+              FileManager.default.fileExists(atPath: cache.path, isDirectory: &isFolder), !isFolder.boolValue else { return nil }
+        return cache
     }
 
     /// Finder's .DS_Store doesn't count as content.

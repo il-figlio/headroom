@@ -250,6 +250,87 @@ import Testing
         try expectFullyMoved(legacy, current)
     }
 
+    /// A launch whose move is blocked still polls Limits and saves the
+    /// readings in the new folder. The legacy cache must not outlive the move
+    /// that follows: once log.md has moved nothing proves the folder is this
+    /// app's, so nothing could ever clean its plan and account names up.
+    @Test func cacheSavedDuringABlockedLaunchReplacesTheLegacyOne() throws {
+        let (legacy, current) = try scratch()
+        defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }
+        try legacyInstall(legacy)
+        var reading = QuotaReading(provider: .codex)
+        reading.plan = "Pro"
+        reading.windows = [QuotaWindow(label: "5h", usedFraction: 0.5)]
+        let saved = current.appendingPathComponent("quota-cache.json")
+        do {
+            let running = try HistoryStore(directory: legacy, now: base)
+            try running.executeForTesting("BEGIN")
+            _ = try running.executeForTesting("SELECT count(*) FROM samples")
+            #expect(HistoryStore.migrateLegacyDirectory(from: legacy, to: current) == .blocked)
+            QuotaCache.save([reading], to: saved)  // what the monitor does when a poll lands
+            #expect(HistoryStore.legacyMigrationPending(from: legacy, to: current), "a saved cache alone is no history")
+            try running.executeForTesting("ROLLBACK")
+        }
+        let newer = try Data(contentsOf: saved)
+        #expect(HistoryStore.migrateLegacyDirectory(from: legacy, to: current) == .completed)
+        #expect(try Data(contentsOf: saved) == newer, "the newer cache is kept as it is")
+        #expect(try samples(in: current) == "5")
+        #expect(exists(current, archive + "/log.md") && !exists(current, marker))
+        #expect(!exists(legacy), "nothing of ours is left for the other app's uninstall to find")
+    }
+
+    /// The same, interrupted after every step: the next launch still ends with
+    /// the legacy cache gone and the newer one untouched.
+    @Test func resumingAfterAnInterruptionNeverLeavesTheLegacyCache() throws {
+        for steps in 0...14 {
+            let (legacy, current) = try scratch()
+            defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }
+            try legacyInstall(legacy)
+            try write("newer", "quota-cache.json", in: current)
+            _ = HistoryStore.migrateLegacyDirectory(from: legacy, to: current, stoppingAfter: steps)
+            #expect(text(current, "quota-cache.json") == "newer", "after \(steps) steps")
+            #expect(HistoryStore.migrateLegacyDirectory(from: legacy, to: current) != .blocked, "after \(steps) steps")
+            #expect(text(current, "quota-cache.json") == "newer", "after \(steps) steps")
+            #expect(try samples(in: current) == "5", "after \(steps) steps")
+            #expect(!exists(legacy), "after \(steps) steps")
+            #expect(!exists(current, marker), "after \(steps) steps")
+        }
+    }
+
+    /// A folder named quota-cache.json isn't a cache this app wrote; it is
+    /// never deleted, whatever the new folder holds.
+    @Test func legacyCacheThatIsAFolderIsNotDeleted() throws {
+        let (legacy, current) = try scratch()
+        defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }
+        try write("# Headroom observations", "log.md", in: legacy)
+        try write("kept", "quota-cache.json/inside.txt", in: legacy)
+        try write("newer", "quota-cache.json", in: current)
+        #expect(HistoryStore.migrateLegacyDirectory(from: legacy, to: current) == .completed)
+        #expect(text(legacy, "quota-cache.json/inside.txt") == "kept")
+        #expect(text(current, "quota-cache.json") == "newer")
+    }
+
+    /// While a move is blocked, clearing the saved readings (Limits off, no
+    /// sign-in left) reaches the legacy copy, but only in a folder that is
+    /// provably this app's.
+    @Test func legacyQuotaCacheIsNamedOnlyInThisAppsFolder() throws {
+        let (legacy, _) = try scratch()
+        defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }
+        #expect(HistoryStore.legacyQuotaCache(in: legacy) == nil)                    // no folder
+        try write("{}", "quota-cache.json", in: legacy)
+        #expect(HistoryStore.legacyQuotaCache(in: legacy) == nil)                    // no log: not provably ours
+        try write("# Some other app's notes", "log.md", in: legacy)
+        #expect(HistoryStore.legacyQuotaCache(in: legacy) == nil)                    // another app's folder
+        try write("# Headroom observations\n", "log.md", in: legacy)
+        #expect(HistoryStore.legacyQuotaCache(in: legacy)?.standardizedFileURL.path
+                == legacy.appendingPathComponent("quota-cache.json").standardizedFileURL.path)
+        QuotaCache.remove(try #require(HistoryStore.legacyQuotaCache(in: legacy)))
+        #expect(!exists(legacy, "quota-cache.json") && exists(legacy, "log.md"))
+        #expect(HistoryStore.legacyQuotaCache(in: legacy) == nil)                    // gone
+        try write("x", "quota-cache.json/inside.txt", in: legacy)
+        #expect(HistoryStore.legacyQuotaCache(in: legacy) == nil)                    // a folder by that name
+    }
+
     /// A file that starts like a database but isn't one (SQLITE_NOTADB) won't
     /// become readable by waiting, so it moves as it is.
     @Test func notADatabaseMovesAsAPlainFile() throws {
