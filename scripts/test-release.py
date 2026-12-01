@@ -5,6 +5,7 @@ import io
 import json
 import pathlib
 import plistlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -150,13 +151,14 @@ class PublishChecks(unittest.TestCase):
             release.check_app_info(app)
 
     def test_app_ships_both_license_notices(self):
-        app = self.notes.parent / 'Headroom.app'
+        app = self.notes.parent / release.APP.name
         resources = app / 'Contents/Resources'
+        project_notice = f'{release.APP_NAME}-LICENSE'
         resources.mkdir(parents=True)
         (resources / 'Sparkle-LICENSE').write_bytes((release.ROOT / 'Resources/Sparkle-LICENSE').read_bytes())
-        with self.assertRaisesRegex(release.Failure, 'Headroom-LICENSE'):
+        with self.assertRaisesRegex(release.Failure, re.escape(project_notice)):
             release.check_bundled_licenses(app)
-        (resources / 'Headroom-LICENSE').write_bytes((release.ROOT / 'LICENSE').read_bytes())
+        (resources / project_notice).write_bytes((release.ROOT / 'LICENSE').read_bytes())
         release.check_bundled_licenses(app)
         (resources / 'Sparkle-LICENSE').write_text('Incorrect notice')
         with self.assertRaisesRegex(release.Failure, 'Sparkle-LICENSE'):

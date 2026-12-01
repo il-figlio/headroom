@@ -368,7 +368,7 @@ def check_developer_id(path):
 
 def check_bundled_licenses(app):
     resources = app / 'Contents/Resources'
-    for name, source in (('Headroom-LICENSE', 'LICENSE'), ('Sparkle-LICENSE', 'Resources/Sparkle-LICENSE')):
+    for name, source in ((f'{APP_NAME}-LICENSE', 'LICENSE'), ('Sparkle-LICENSE', 'Resources/Sparkle-LICENSE')):
         notice = resources / name
         if not notice.is_file() or notice.read_bytes() != (ROOT / source).read_bytes():
             raise Failure(f'{app.name} must include an unchanged {name} notice.')
