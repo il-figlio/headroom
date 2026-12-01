@@ -28,10 +28,10 @@ Headroom also writes a readable report, `log.md`, to the same folder and
 rewrites it from the current history. You can pause recording from the
 Trends window.
 
-**Archives.** When you archive the history from the Trends window, the
-database and `log.md` are moved to an `Archives` folder inside the data
-folder. Headroom never deletes or prunes an archive; it stays until you
-delete it.
+**Archives.** When you archive the history from the Trends window, Headroom
+saves a database snapshot and a copy of `log.md` in an `Archives` folder
+inside the data folder before resetting the active history. Headroom never
+deletes or prunes an archive; it stays until you delete it.
 
 **Disk consumer scan.** The scan runs only when you press the scan button
 in the Trends window (**Scan consumers** the first time, **Rescan** after

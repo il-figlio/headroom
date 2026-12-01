@@ -1011,24 +1011,75 @@ public final class HistoryStore {
     }
     private func escape(_ value: String) -> String { value.replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ") }
 
-    /// Keeps the old database and report intact; starts a new history without deleting data.
+    /// Keeps a consistent snapshot (including committed WAL rows) and the old report,
+    /// then clears the active tables without replacing the database under other readers.
     public func archive(at date: Date = Date()) throws -> URL {
-        let archive = directory.appendingPathComponent("Archives", isDirectory: true)
-            .appendingPathComponent("\(Int(date.timeIntervalSince1970))-\(UUID().uuidString.prefix(6))", isDirectory: true)
-        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
-        sqlite3_close(db); db = nil
-        sampleCache = nil; consumerCache = nil; dataVersion = nil
-        do {
-            for name in ["history.sqlite", "log.md"] {
-                let source = directory.appendingPathComponent(name)
-                if FileManager.default.fileExists(atPath: source.path) {
-                    try FileManager.default.moveItem(at: source, to: archive.appendingPathComponent(name))
-                }
+        let fm = FileManager.default
+        let name = "\(Int(date.timeIntervalSince1970))-\(UUID().uuidString.prefix(6))"
+        let archives = directory.appendingPathComponent("Archives", isDirectory: true)
+        let archive = archives.appendingPathComponent(name, isDirectory: true)
+        let staging = archives.appendingPathComponent(".staging-\(name)", isDirectory: true)
+        guard let db else { throw error() }
+        do { try execute("BEGIN IMMEDIATE") } catch {
+            let status = sqlite3_errcode(db) & 0xff
+            if status == SQLITE_BUSY || status == SQLITE_LOCKED {
+                throw HistoryError(detail: "History is in use. Let the other operation finish, then try archiving again.")
             }
-        } catch { try open(now: date); throw error }
-        try open(now: date)
-        try writeLog(summary: TrendSummary(), now: date)
+            throw error
+        }
+        defer { try? fm.removeItem(at: staging) }
+
+        do {
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            try snapshotHistory(to: staging.appendingPathComponent(Self.databaseName))
+            if fm.fileExists(atPath: logURL.path) {
+                try fm.copyItem(at: logURL, to: staging.appendingPathComponent("log.md"))
+            }
+            for table in ["samples", "events", "consumer_sizes", "consumer_meta", "agent_sessions", "agent_scan_meta", "agent_usage"] {
+                try execute("DELETE FROM \(table)")
+            }
+            // Publish the complete snapshot before committing the reset. An interruption
+            // may leave an extra archive, but never an empty live DB without a backup.
+            try fm.moveItem(at: staging, to: archive)
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+        sampleCache = nil; consumerCache = nil; dataVersion = nil
+        lastLogAt = nil
+        do { try writeLog(summary: TrendSummary(), now: date) } catch {
+            throw HistoryError(detail: "History was archived, but the new report couldn't be written: \(error.localizedDescription)")
+        }
         return archive
+    }
+
+    /// The live writer holds BEGIN IMMEDIATE; a separate reader sees the latest
+    /// committed state and can back it up without changing the live WAL.
+    private func snapshotHistory(to url: URL) throws {
+        var source: OpaquePointer?
+        var destination: OpaquePointer?
+        defer { sqlite3_close(source); sqlite3_close(destination) }
+        func failure(_ db: OpaquePointer?) -> HistoryError {
+            HistoryError(detail: "Couldn't save the history archive: \(String(cString: sqlite3_errmsg(db))).")
+        }
+        guard sqlite3_open_v2(directory.appendingPathComponent(Self.databaseName).path, &source, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            throw failure(source)
+        }
+        guard sqlite3_open_v2(url.path, &destination, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
+            throw failure(destination)
+        }
+        guard let backup = sqlite3_backup_init(destination, "main", source, "main") else { throw failure(destination) }
+        let step = sqlite3_backup_step(backup, -1)
+        let finish = sqlite3_backup_finish(backup)
+        guard step == SQLITE_DONE, finish == SQLITE_OK else { throw failure(destination) }
+        // The copy inherits the WAL header. Make it a standalone, read-only-openable file.
+        var journal: OpaquePointer?
+        let prepared = sqlite3_prepare_v2(destination, "PRAGMA journal_mode=DELETE", -1, &journal, nil)
+        defer { sqlite3_finalize(journal) }
+        guard prepared == SQLITE_OK, sqlite3_step(journal) == SQLITE_ROW,
+              let mode = sqlite3_column_text(journal, 0), String(cString: mode) == "delete",
+              sqlite3_step(journal) == SQLITE_DONE else { throw failure(destination) }
     }
 
     // MARK: Summary window cache

@@ -16,6 +16,9 @@ download.
   Intel and macOS 13 use the previous parser.
 
 ### Fixed
+- Archiving history now saves a complete SQLite snapshot, including committed
+  write-ahead log rows, before clearing the active history. An open reader
+  can finish, and a busy writer leaves history unchanged for a later retry.
 - An install from before 0.9.0 whose history couldn't move on its first
   launch of this version is no longer treated as a new install, so it keeps
   Limits on and doesn't see the welcome window.

@@ -221,8 +221,10 @@ is off, Headroom does no agent scanning at all.
   consumers, recommendations, pressure transitions, and quit outcomes) is
   rewritten at most every 15 minutes, and immediately when you open it.
 - Pause or resume recording, archive and restart the baseline, and open or
-  reveal the data from the Trends window. Archiving moves the database and
-  `log.md` into `Archives/<timestamp>-<id>/` and starts a fresh history.
+  reveal the data from the Trends window. Archiving saves a database snapshot
+  and the existing `log.md` in `Archives/<timestamp>-<id>/` before resetting
+  the active history. Another reader can keep using the previous snapshot;
+  if a writer is busy, wait for it to finish and retry.
 
 Recommendations are honest about uncertainty: footprint growth doesn't prove
 a leak, and partial readings are labeled as partial.
