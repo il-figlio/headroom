@@ -8,6 +8,16 @@ download.
 
 ## [Unreleased]
 
+### Fixed
+- Running `--scan`, `--capture`, or `--report` before Headroom was ever
+  opened no longer makes the first launch treat a new install as an
+  existing one. Before, that launch started with Limits on and showed no
+  welcome window.
+- The saved Limits readings a build up to 0.8.0 kept in
+  `~/Library/Application Support/Headroom` are no longer left there when
+  the history move was held up on one launch and finished on the next.
+  While the move is held up, turning Limits off deletes that copy too.
+
 ## [0.9.1] - 2026-11-30
 
 ### Changed
