@@ -289,8 +289,11 @@ def check_app_info(app=APP):
                 'CFBundleExecutable': CONFIG['EXECUTABLE'], 'LSMinimumSystemVersion': CONFIG['MIN_MACOS'],
                 'SUFeedURL': CONFIG['FEED_URL'], 'SUPublicEDKey': CONFIG['SPARKLE_PUBLIC_ED_KEY']}
     wrong = {key: info.get(key) for key, value in expected.items() if info.get(key) != value}
-    if wrong or info.get('SURequireSignedFeed') is not True:
-        raise Failure(f'{app.name} Info.plist does not match VERSION/app.env: {wrong or "SURequireSignedFeed"}')
+    for key in ('SURequireSignedFeed', 'SUVerifyUpdateBeforeExtraction'):
+        if info.get(key) is not True:
+            wrong[key] = info.get(key)
+    if wrong:
+        raise Failure(f'{app.name} Info.plist does not match release settings: {wrong}')
     return info
 
 
@@ -329,6 +332,9 @@ def check_feed(path, public, zip_path=None):
     found = (item.findtext('sparkle:version', namespaces=ns), item.findtext('sparkle:shortVersionString', namespaces=ns))
     if found != (BUILD, VERSION):
         raise Failure(f'appcast item is {found}, expected {(BUILD, VERSION)}')
+    minimum_system = item.findtext('sparkle:minimumSystemVersion', namespaces=ns)
+    if minimum_system != CONFIG['MIN_MACOS']:
+        raise Failure(f'Appcast minimum system version is {minimum_system!r}, expected {CONFIG["MIN_MACOS"]!r}.')
     enclosure = item.find('enclosure')
     if enclosure is None:
         raise Failure('appcast item has no enclosure.')
