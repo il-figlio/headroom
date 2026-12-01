@@ -27,7 +27,7 @@ struct HistoryView: View {
                     stat("Under pressure", "\(Int(monitor.trends.pressuredMinutes.rounded())) min")
                     stat("Peak swap", MemoryFormat.string(monitor.trends.peakSwap))
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+                    .glassCard()
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Memory & swap").font(.headline)
                     if monitor.trends.points.count >= 2 {
@@ -66,7 +66,7 @@ struct HistoryView: View {
                             stat("Filled/day", monitor.trends.diskRateGBPerDay.map { $0 > 0.1 ? MemoryFormat.compact(UInt64($0 * 1_073_741_824)) : "flat" } ?? "—")
                             stat("Runs out in", monitor.trends.daysUntilFull.map { "\(Int($0.rounded(.up)))d" } ?? "—")
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+                            .glassCard()
                         if monitor.trends.diskPoints.count >= 2 {
                             let axis = ByteAxis.fitting(maxGB: monitor.trends.diskPoints.map(\.freeGB).max() ?? 0)
                             Chart(monitor.trends.diskPoints) { point in
@@ -87,7 +87,7 @@ struct HistoryView: View {
                                     consumerLine("Time Machine local snapshots", bytes: nil, detail: "\(monitor.consumers.localSnapshots) snapshot(s), managed by macOS", path: nil, delta: nil)
                                 }
                             }.padding(10)
-                                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.03)))
+                                .glassCard(radius: 10, tint: 0.035)
                             HStack(spacing: 3) {
                                 Text("Largest locations.")
                                 if let scannedAt = monitor.consumers.scannedAt {
@@ -115,7 +115,7 @@ struct HistoryView: View {
                             Text(advice.title).font(.system(size: 13, weight: .semibold))
                             Text(advice.detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.035)))
+                            .glassCard(radius: 10, tint: 0.04)
                     }
                     if let latest = monitor.trends.latestAt {
                         HStack(spacing: 3) {
@@ -135,7 +135,7 @@ struct HistoryView: View {
                 Text("One app snapshot about every minute. Thirty days retained locally. Sleep and downtime aren't counted as observed time. Recommendations use measured rules and don't send data to an AI service.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(24)
-        }.frame(minWidth: 600, minHeight: 660).background(Color(nsColor: .windowBackgroundColor))
+        }.frame(minWidth: 600, minHeight: 660).glassWindowBackground()
     }
     private func stat(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {

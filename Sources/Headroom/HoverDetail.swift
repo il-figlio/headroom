@@ -45,15 +45,14 @@ struct HoverDetailText: View {
 /// Chrome shared by the live bubble and the screenshot sheet.
 struct HoverBubbleChrome<Content: View>: View {
     let content: Content
-    @Environment(\.colorScheme) private var scheme
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8)
         content
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: HoverBubble.maxWidth, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
-            .background(RoundedRectangle(cornerRadius: 8)
-                .fill(scheme == .dark ? Color(white: 0.17) : Color(white: 0.985)))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+            .background { PanelSurface(shape: shape, tintStrength: 0.64) }
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 1).allowsHitTesting(false))
     }
 }
 

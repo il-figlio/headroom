@@ -29,9 +29,9 @@ enum PanelMetrics {
     private static let tilesRow: CGFloat = 140
     /// Header, up to three live-session rows, compact burn chart.
     private static let agentsCard: CGFloat = 190
-    /// Three collapsed accounts (one row each) with padding; expanding an
+    /// Three collapsed accounts with a headline and meter each; expanding an
     /// account scrolls inside the cards region.
-    private static let quotaCard: CGFloat = 196
+    private static let quotaCard: CGFloat = 222
     private static let appsHeader: CGFloat = 80
     private static let footer: CGFloat = 46
     private static let listFloor: CGFloat = 220
@@ -69,6 +69,8 @@ struct PanelView: View {
     @ObservedObject private var preferences = AppPreferences.shared
     var close: () -> Void
     var isNotch = false
+    /// AppKit already provides the backdrop for a real NSPopover.
+    var usesNativePopover = false
     @State private var search = ""
     @State private var memoryHover = false
     /// Natural height of the cards stack; nil until first measured. A
@@ -191,7 +193,11 @@ struct PanelView: View {
             }.padding(.horizontal, 20).padding(.vertical, 13)
         }
         .frame(width: PanelMetrics.width, height: PanelMetrics.size().height, alignment: .top)
-        .background(isNotch ? Color(red: 0.045, green: 0.045, blue: 0.05) : Color(nsColor: .windowBackgroundColor))
+        .background {
+            if !isNotch {
+                PanelSurface(shape: Rectangle(), usesNativePopover: usesNativePopover)
+            }
+        }
         .preferredColorScheme(isNotch ? .dark : nil)
         .onExitCommand(perform: close)
     }
@@ -225,7 +231,7 @@ struct PanelView: View {
                 .minimumScaleFactor(0.75)
         }.padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(isNotch ? 0.055 + (memoryHover ? 0.03 : 0) : 0.035 + (memoryHover ? 0.025 : 0))))
+            .glassCard(tint: (isNotch ? 0.06 : 0.045) + (memoryHover ? 0.025 : 0))
             .hoverDetail("Memory · \(monitor.memory.pressure.title) pressure", memoryDetail, hovering: $memoryHover)
     }
 
@@ -260,7 +266,7 @@ struct PanelView: View {
                 .font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
         }.padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(isNotch ? 0.055 + (diskHover ? 0.03 : 0) : 0.035 + (diskHover ? 0.025 : 0))))
+            .glassCard(tint: (isNotch ? 0.06 : 0.045) + (diskHover ? 0.025 : 0))
             .hoverDetail("Disk · \(MemoryFormat.string(monitor.disk.free)) free", diskDetail, hovering: $diskHover)
     }
 
@@ -282,6 +288,75 @@ struct PanelView: View {
             return "−\(MemoryFormat.perDay(gb: rate))" + (monitor.disk.purgeable > 0 ? " · \(MemoryFormat.string(monitor.disk.purgeable)) purgeable" : "")
         }
         return monitor.disk.purgeable > 0 ? "\(MemoryFormat.string(monitor.disk.purgeable)) purgeable" : " "
+    }
+}
+
+/// Use one material per window, not a separate blur behind every card. The
+/// notch body gets a dark tint to blend with its opaque camera strip.
+struct PanelSurface<S: Shape>: View {
+    let shape: S
+    var isNotch = false
+    var usesNativePopover = false
+    var tintStrength: Double? = nil
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.glassPreviewAppearance) private var preview
+
+    private var solid: Color {
+        isNotch ? Color(red: 0.045, green: 0.045, blue: 0.05) : Color(nsColor: .windowBackgroundColor)
+    }
+
+    var body: some View {
+        if (preview?.reduceTransparency ?? reduceTransparency) || (preview?.contrast ?? contrast) == .increased {
+            shape.fill(solid)
+        } else if usesNativePopover {
+            shape.fill(solid.opacity(0.18))
+        } else {
+            // Offscreen previews blur their synthetic backdrop in the same
+            // window; live surfaces need behind-window blending.
+            Group {
+                if ScreenshotExport.active { shape.fill(.regularMaterial) }
+                else { PanelWindowBlur().clipShape(shape) }
+            }
+            .overlay {
+                if isNotch {
+                    shape.fill(LinearGradient(colors: [.black.opacity(0.72), .black.opacity(0.34)],
+                                              startPoint: .top, endPoint: .bottom))
+                } else {
+                    shape.fill(solid.opacity(tintStrength ?? (scheme == .dark ? 0.30 : 0.20)))
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    func glassWindowBackground() -> some View {
+        background { PanelSurface(shape: Rectangle(), tintStrength: 0.44).allowsHitTesting(false) }
+    }
+
+    /// A tint and hairline over the window backdrop; no extra blur per card.
+    func glassCard(radius: CGFloat = 12, tint: Double = 0.055) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius)
+        return background(shape.fill(Color.primary.opacity(tint)))
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 1).allowsHitTesting(false))
+    }
+}
+
+private struct PanelWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        // SwiftUI chooses dark for the notch even on a light desktop.
+        view.appearance = NSAppearance(named: context.environment.colorScheme == .dark ? .darkAqua : .aqua)
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.appearance = NSAppearance(named: context.environment.colorScheme == .dark ? .darkAqua : .aqua)
     }
 }
 

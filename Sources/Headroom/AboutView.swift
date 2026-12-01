@@ -29,11 +29,12 @@ struct AboutView: View {
                         .buttonStyle(.link).font(.callout)
                 }
             }
-            Text("© 2026 Headroom contributors").font(.caption).foregroundStyle(.tertiary).padding(.top, 16)
+            Text("© 2026 Headroom contributors").font(.caption).foregroundStyle(.secondary).padding(.top, 16)
         }
         .padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 20)
         .frame(width: 380)
         .fixedSize(horizontal: false, vertical: true)
+        .glassWindowBackground()
     }
 
     /// Bundled by build.sh next to the icon.

@@ -65,6 +65,7 @@ struct WelcomeView: View {
         .padding(24)
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
+        .glassWindowBackground()
     }
 
     private func fact(_ symbol: String, _ title: String, _ text: String) -> some View {
@@ -84,7 +85,7 @@ struct WelcomeView: View {
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 8) { content() }
                 .padding(12)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+                .glassCard()
         }.padding(.top, 18)
     }
 

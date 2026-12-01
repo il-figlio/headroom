@@ -2,6 +2,24 @@ import AppKit
 import SwiftUI
 import HeadroomCore
 
+/// Override the glass backdrop only in synthetic renders. SwiftUI's system
+/// accessibility environment values are read-only; live views still use them.
+struct GlassPreviewAppearance {
+    let reduceTransparency: Bool
+    let contrast: ColorSchemeContrast
+}
+
+private struct GlassPreviewAppearanceKey: EnvironmentKey {
+    static let defaultValue: GlassPreviewAppearance? = nil
+}
+
+extension EnvironmentValues {
+    var glassPreviewAppearance: GlassPreviewAppearance? {
+        get { self[GlassPreviewAppearanceKey.self] }
+        set { self[GlassPreviewAppearanceKey.self] = newValue }
+    }
+}
+
 /// Renders the shipped SwiftUI views in an offscreen window. No screen capture permission,
 /// provider requests, history writes, preference changes, or session scans are involved.
 enum ScreenshotExport {
@@ -17,6 +35,9 @@ enum ScreenshotExport {
         try render(HistoryView(monitor: monitor), size: NSSize(width: 760, height: 1200),
                    title: "Trends & recommendations", to: directory.appendingPathComponent("trends-v2.png"))
         try ScreenshotScenes.render(directory: directory)
+        if CommandLine.arguments.contains("--screenshot-glass-accessibility") {
+            try renderGlassAccessibility(monitor: monitor, directory: directory)
+        }
         guard CommandLine.arguments.contains("--screenshot-variants") else { return }
         try renderVariants(monitor: monitor, directory: directory)
     }
@@ -37,6 +58,10 @@ enum ScreenshotExport {
                    title: "Menu bar panel · Limits expanded", to: directory.appendingPathComponent("menubar-panel-limits-expanded.png"))
         try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(), scheme: .light,
                    title: "Menu bar panel · Light", to: directory.appendingPathComponent("menubar-panel-light.png"))
+        try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(),
+                   title: "Menu bar panel · Reduce Transparency",
+                   glassAppearance: .init(reduceTransparency: true, contrast: .standard),
+                   to: directory.appendingPathComponent("menubar-panel-opaque.png"))
         PanelWidgets.shared.setForScreenshots([.memory, .disk, .quota, .agents])
         try render(NotchView(monitor: monitor, gap: 180, topHeight: 32, expanded: true, open: {}, close: {}),
                    size: NSSize(width: 400, height: PanelMetrics.size().height + 32),
@@ -61,8 +86,15 @@ enum ScreenshotExport {
         try render(PanelView(monitor: noQuotas, close: {}), size: PanelMetrics.size(),
                    title: "Menu bar panel · Limits empty", to: directory.appendingPathComponent("menubar-panel-limits-empty.png"))
 
+        try render(HistoryView(monitor: monitor), size: NSSize(width: 760, height: 1200), scheme: .light,
+                   title: "Trends & recommendations · Light", to: directory.appendingPathComponent("trends-light.png"))
         try renderWindows(monitor: monitor, directory: directory)
 
+        try renderHoverDetails(monitor: monitor, directory: directory)
+    }
+
+    private static func renderHoverDetails(monitor: MemoryMonitor, directory: URL,
+                                           glassAppearance: GlassPreviewAppearance? = nil) throws {
         let now = Date()
         var bubbles: [(String?, [String])] = []
         for reading in monitor.quotas {
@@ -105,7 +137,7 @@ enum ScreenshotExport {
                 .padding(12).environment(\.colorScheme, scheme)
             let size = NSSize(width: HoverBubble.maxWidth * 2 + 36,
                               height: max(height(0..<half), height(half..<bubbles.count)) + 24)
-            try render(sheet, size: size, scheme: scheme, title: "Hover details",
+            try render(sheet, size: size, scheme: scheme, title: "Hover details", glassAppearance: glassAppearance,
                        to: directory.appendingPathComponent("hover-details-\(scheme == .dark ? "dark" : "light").png"))
         }
     }
@@ -139,21 +171,59 @@ enum ScreenshotExport {
         preferences.setLimitsEnabled(true)
     }
 
-    private static func renderWindow<V: View>(_ content: V, scheme: ColorScheme, title: String, to url: URL) throws {
+    /// Exercise the same opaque fallback as live glass, without changing macOS settings.
+    private static func renderGlassAccessibility(monitor: MemoryMonitor, directory: URL) throws {
+        let cases: [(String, GlassPreviewAppearance)] = [
+            ("reduce-transparency", .init(reduceTransparency: true, contrast: .standard)),
+            ("increase-contrast", .init(reduceTransparency: false, contrast: .increased)),
+        ]
+        let preferences = AppPreferences.shared
+        PanelWidgets.shared.setForScreenshots([.memory, .disk, .quota])
+        defer { preferences.setLimitsEnabled(true) }
+        for (name, style) in cases {
+            let output = directory.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            for scheme in [ColorScheme.dark, .light] {
+                let suffix = scheme == .dark ? "dark" : "light"
+                preferences.setLimitsEnabled(true)
+                try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(), scheme: scheme,
+                           title: "Menu bar panel", glassAppearance: style,
+                           to: output.appendingPathComponent("panel-\(suffix).png"))
+                try render(HistoryView(monitor: monitor), size: NSSize(width: 760, height: 1200), scheme: scheme,
+                           title: "Trends", glassAppearance: style, to: output.appendingPathComponent("trends-\(suffix).png"))
+                let router = SettingsRouter()
+                try renderWindow(SettingsView(monitor: monitor, router: router), scheme: scheme, title: "Settings",
+                                 glassAppearance: style, to: output.appendingPathComponent("settings-\(suffix).png"))
+                preferences.setLimitsEnabled(false)
+                try renderWindow(WelcomeView(monitor: monitor, updater: monitor.updater, notch: true, done: {}),
+                                 scheme: scheme, title: "Welcome (new install)", glassAppearance: style,
+                                 to: output.appendingPathComponent("welcome-\(suffix).png"))
+                try renderWindow(AboutView(), scheme: scheme, title: "About", glassAppearance: style,
+                                 to: output.appendingPathComponent("about-\(suffix).png"))
+            }
+            preferences.setLimitsEnabled(true)
+            try renderHoverDetails(monitor: monitor, directory: output, glassAppearance: style)
+        }
+    }
+
+    private static func renderWindow<V: View>(_ content: V, scheme: ColorScheme, title: String,
+                                              glassAppearance: GlassPreviewAppearance? = nil, to url: URL) throws {
         let probe = NSHostingView(rootView: content.environment(\.colorScheme, scheme))
         let size = probe.fittingSize
-        try render(content.background(Color(nsColor: .windowBackgroundColor)), size: size, scheme: scheme, title: title, to: url)
+        try render(content, size: size, scheme: scheme, title: title, glassAppearance: glassAppearance, to: url)
     }
 
     /// `title` names the render in its caption; nil leaves just "Demo data".
     /// `scale` overrides `--screenshot-scale` for renders that always ship at 2x.
     static func render<V: View>(_ content: V, size: NSSize, scheme: ColorScheme = .dark, title: String?,
-                                scale fixedScale: Double? = nil, to url: URL) throws {
+                                scale fixedScale: Double? = nil, glassAppearance: GlassPreviewAppearance? = nil,
+                                to url: URL) throws {
         let root = VStack(spacing: 14) {
             content.frame(width: size.width, height: size.height).clipShape(RoundedRectangle(cornerRadius: 16))
             Text(title.map { "\($0) · Demo data" } ?? "Demo data").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
         }.padding(24).background(scheme == .dark ? Color(red: 0.085, green: 0.09, blue: 0.10) : Color(red: 0.86, green: 0.87, blue: 0.89))
             .environment(\.colorScheme, scheme)
+            .environment(\.glassPreviewAppearance, glassAppearance)
         let frame = NSRect(x: -12000, y: -12000, width: size.width + 48, height: size.height + 74)
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

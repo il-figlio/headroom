@@ -54,6 +54,7 @@ struct SettingsView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(width: Self.size.width, height: Self.size.height)
+        .glassWindowBackground()
     }
 }
 
@@ -68,8 +69,14 @@ private struct TabButton: View {
                 Text(tab.title).font(.system(size: 11))
             }
             .frame(width: 72, height: 50)
-            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(selected ? 0.08 : 0)))
+            .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.10))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 1))
+                        .allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -126,7 +133,7 @@ private struct GeneralSettings: View {
                     Button("About Headroom", action: showAbout)
                 }
             }
-        }.formStyle(.grouped)
+        }.formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }
 
@@ -175,7 +182,7 @@ private struct LimitsSettings: View {
             Section {
                 Link("How Headroom handles your data", destination: AppBrand.privacyURL)
             }
-        }.formStyle(.grouped)
+        }.formStyle(.grouped).scrollContentBackground(.hidden)
             // Re-detect when either switch changes what may be checked.
             .task(id: [preferences.limitsEnabled, preferences.claudeKeychainEnabled]) { await detect() }
     }
@@ -216,7 +223,7 @@ private struct HistorySettings: View {
                 row("History folder", button: "Show in Finder") { monitor.revealHistory() }
                 row("Start a fresh baseline", button: "Archive…") { monitor.archiveHistory() }
             }
-        }.formStyle(.grouped)
+        }.formStyle(.grouped).scrollContentBackground(.hidden)
     }
 
     private func row(_ title: String, button: String, action: @escaping () -> Void) -> some View {
@@ -248,6 +255,6 @@ private struct UpdateSettings: View {
                     Button("Check Now") { monitor.checkForUpdates?() }.disabled(!updater.canCheck)
                 }
             }
-        }.formStyle(.grouped)
+        }.formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }

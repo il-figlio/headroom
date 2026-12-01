@@ -93,7 +93,7 @@ public struct ScreenshotFixtures {
                         .init(label: "Fable", usedFraction: 0.18, resetsAt: now.addingTimeInterval(5 * 24 * hour + 2 * hour))]
         var codex = QuotaReading(provider: .codex)
         codex.plan = "Pro"; codex.fetchedAt = now.addingTimeInterval(-2 * 60)
-        codex.windows = [.init(label: "5h", usedFraction: 0.18, resetsAt: now.addingTimeInterval(3.2 * hour)),
+        codex.windows = [.init(label: "5h", usedFraction: 0.98, resetsAt: now.addingTimeInterval(2 * hour + 15 * 60)),
                          .init(label: "Week", usedFraction: 0.46, resetsAt: now.addingTimeInterval(6 * 24 * hour))]
         quotas = [personal, work, codex]
 
