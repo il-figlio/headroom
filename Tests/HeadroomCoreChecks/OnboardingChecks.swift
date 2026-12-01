@@ -47,6 +47,47 @@ private let support = URL(fileURLWithPath: "/nonexistent/Headroom", isDirectory:
         #expect(Onboarding.isExistingInstall(store: MemoryStore(), supportDirectory: dir))
     }
 
+    /// `--scan`, `--capture` and `--report` create history.sqlite and log.md.
+    /// Run before the app was ever opened, they must not make the first real
+    /// launch take a new install for an existing one: Limits would start on,
+    /// with no welcome window. The launch settles the keys before it writes.
+    @Test func commandLineRunBeforeTheFirstLaunchStaysANewInstall() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("onboarding-cli-\(UUID().uuidString)")
+        let dir = home.appendingPathComponent("org.headroom.app"), legacy = home.appendingPathComponent("Headroom")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let store = MemoryStore()
+        // The command-line launch: settle, then what --report does.
+        #expect(Onboarding.settle(store, supportDirectory: dir, legacyDirectory: legacy)
+                == Onboarding.State(limitsEnabled: false, showWelcome: true))
+        let history = try HistoryStore(directory: dir)
+        try history.writeLog(summary: history.summary())
+        #expect(Onboarding.isExistingInstall(store: MemoryStore(), supportDirectory: dir), "the files are what an existing install has")
+        // The first launch of the app afterwards.
+        #expect(Onboarding.settle(store, supportDirectory: dir, legacyDirectory: legacy)
+                == Onboarding.State(limitsEnabled: false, showWelcome: true))
+
+        // Why the order matters: settled only after those files exist, the same
+        // new install reads as existing.
+        #expect(Onboarding.settle(MemoryStore(), supportDirectory: dir, legacyDirectory: legacy)
+                == Onboarding.State(limitsEnabled: true, showWelcome: false))
+    }
+
+    /// The legacy folder counts only when its log is this app's: an install
+    /// whose move is blocked is existing; another app's folder changes nothing.
+    @Test func settleReadsTheLegacyFolderOnlyWhenItIsOurs() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("onboarding-legacy-\(UUID().uuidString)")
+        let dir = home.appendingPathComponent("org.headroom.app"), legacy = home.appendingPathComponent("Headroom")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        try Data("db".utf8).write(to: legacy.appendingPathComponent("history.sqlite"))
+        try Data("# Another app's log".utf8).write(to: legacy.appendingPathComponent("log.md"))
+        #expect(Onboarding.settle(MemoryStore(), supportDirectory: dir, legacyDirectory: legacy)
+                == Onboarding.State(limitsEnabled: false, showWelcome: true))
+        try Data("# Headroom observations\n".utf8).write(to: legacy.appendingPathComponent("log.md"))
+        #expect(Onboarding.settle(MemoryStore(), supportDirectory: dir, legacyDirectory: legacy)
+                == Onboarding.State(limitsEnabled: true, showWelcome: false))
+    }
+
     /// Later launches read the settled keys, even though by then this
     /// launch's own writes (widgets, history) look like an existing install.
     @Test func decisionIsSettledOnFirstLaunch() {
