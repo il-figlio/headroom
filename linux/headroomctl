@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+script="$root/headroomctl"
+state="$HOME/.local/state/headroom"
+pidfile="$state/headroom.pid"
+desktop="$HOME/.config/autostart/headroom.desktop"
+python=${HEADROOM_PYTHON:-/usr/bin/python3}
+
+running() {
+    local -a argv
+    [[ -r "$pidfile" ]] && read -r pid < "$pidfile" &&
+        [[ "$pid" =~ ^[1-9][0-9]*$ && -r "/proc/$pid/cmdline" ]] &&
+        mapfile -d '' -t argv < "/proc/$pid/cmdline" &&
+        [[ "${argv[1]:-}" == "$script" && "${argv[2]:-}" == _supervise ]]
+}
+
+supervise() {
+    local child= delay=1 started
+    trap 'if [[ -n "$child" ]]; then kill "$child" 2>/dev/null || :; wait "$child" || :; fi; exit 0' TERM INT
+    trap 'rm -f -- "$pidfile"' EXIT
+    printf '%s\n' "$BASHPID" > "$pidfile"
+    while true; do
+        started=$SECONDS
+        "$python" "$root/headroom_linux.py" run &
+        child=$!
+        wait "$child" || :
+        if (( SECONDS - started >= 60 )); then delay=1; fi
+        sleep "$delay" &
+        child=$!
+        wait "$child" || :
+        child=
+        if (( delay < 32 )); then delay=$((delay * 2)); fi
+    done
+}
+
+start() {
+    if running; then
+        printf 'Headroom is already running (PID %s).\n' "$pid" >&2
+        return 1
+    fi
+    # Hold the supervisor lock for its entire lifetime, including backoff.
+    exec 8>"$state/supervisor.lock"
+    if ! flock -n 8; then
+        echo 'Headroom supervisor is already running or starting.' >&2
+        return 1
+    fi
+    # Detect a direct or systemd-managed Python process as well.
+    if ! flock -n "$state/run.lock" true; then
+        echo 'Headroom monitor is already running.' >&2
+        return 1
+    fi
+    rm -f -- "$pidfile"
+    nohup setsid bash "$script" _supervise 9>&- </dev/null >>"$state/supervisor.log" 2>&1 &
+    exec 8>&-
+    for ((attempt=0; attempt<50; attempt++)); do
+        if running; then
+            printf 'Headroom started (PID %s).\n' "$pid"
+            return
+        fi
+        sleep 0.1
+    done
+    echo 'Headroom supervisor did not start. Check supervisor.log.' >&2
+    return 1
+}
+
+stop() {
+    if running; then
+        kill "$pid" 2>/dev/null || :
+        for ((attempt=0; attempt<100; attempt++)); do
+            if ! running; then
+                echo 'Headroom stopped.'
+                return
+            fi
+            sleep 0.1
+        done
+        echo 'Headroom supervisor has not stopped.' >&2
+        return 1
+    fi
+    echo 'Headroom supervisor is stopped.'
+}
+
+case "${1:-}" in
+    _supervise) supervise ;;
+    start|stop|restart)
+        umask 077
+        mkdir -p -- "$state"
+        exec 9>"$state/control.lock"
+        flock 9
+        case "$1" in
+            start) start ;;
+            stop) stop ;;
+            restart) stop && start ;;
+        esac
+        ;;
+    status)
+        if running; then
+            printf 'Headroom supervisor running (PID %s).\n' "$pid" >&2
+        else
+            echo 'Headroom supervisor stopped.' >&2
+        fi
+        exec "$python" "$root/headroom_linux.py" status
+        ;;
+    logs)
+        exec "$python" - "$root" <<'PY'
+import sys
+from collections import deque
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from headroom_linux import CONFIG_PATH, STATE_DIR, load_config
+
+paths = load_config(CONFIG_PATH)["paths"]
+for path in (Path(paths["alerts"]), Path(paths["monitor"]), STATE_DIR / "supervisor.log"):
+    path = path.expanduser()
+    try:
+        with path.open() as log:
+            tail = deque(log, maxlen=40)
+    except FileNotFoundError:
+        continue
+    print(f"==> {path} <==")
+    print("".join(tail), end="")
+PY
+        ;;
+    install-autostart)
+        mkdir -p -- "$(dirname -- "$desktop")"
+        "$python" - "$script" "$desktop" <<'PY'
+import sys
+from pathlib import Path
+
+script, desktop = sys.argv[1:]
+# Exec quoting is applied after desktop-entry string escaping.
+quoted = "".join("\\" + c if c in '\\"$`' else c for c in script)
+quoted = quoted.replace("\\", "\\\\").replace("%", "%%")
+Path(desktop).write_text(
+    '[Desktop Entry]\nType=Application\nName=Headroom\n'
+    f'Exec="{quoted}" start\nTerminal=false\n', encoding="utf-8")
+PY
+        printf 'Installed %s\n' "$desktop"
+        ;;
+    uninstall-autostart)
+        rm -f -- "$desktop"
+        printf 'Removed %s\n' "$desktop"
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status|logs|install-autostart|uninstall-autostart}" >&2
+        exit 2
+        ;;
+esac
