@@ -29,7 +29,9 @@ your Mac, and never deletes anything.
   brew install --cask il-figlio/tap/headroom
   ```
 
-  Use the full name. Plain `headroom` is a different app's cask.
+  Use the full name. Homebrew’s official `headroom` cask installs a different
+  app at the same `/Applications/Headroom.app` path. The two cannot be
+  installed there side by side.
 
 Releases are signed with a Developer ID and notarized by Apple.
 

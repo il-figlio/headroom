@@ -8,9 +8,14 @@ download.
 
 ## [Unreleased]
 
+## [1.0.0]
+
 ### Changed
 - The panel and utility windows use a glass backdrop. Reduce Transparency
   and Increase Contrast use an opaque background.
+- Agents parses common UTC timestamps faster on Apple Silicon running
+  macOS 14 or later, without changing saved timestamps or token totals.
+  Intel and macOS 13 use the previous parser.
 
 ### Fixed
 - Running `--scan`, `--capture`, or `--report` before Headroom was ever
@@ -21,15 +26,6 @@ download.
   `~/Library/Application Support/Headroom` are no longer left there when
   the history move was held up on one launch and finished on the next.
   While the move is held up, turning Limits off deletes that copy too.
-
-## [0.9.1] - 2026-11-30
-
-### Changed
-- Agents parses common UTC timestamps faster on Apple Silicon running
-  macOS 14 or later, without changing saved timestamps or token totals.
-  Intel and macOS 13 use the previous parser.
-
-### Fixed
 - Archiving history now saves a complete SQLite snapshot, including committed
   write-ahead log rows, before clearing the active history. An open reader
   can finish, and a busy writer leaves history unchanged for a later retry.
