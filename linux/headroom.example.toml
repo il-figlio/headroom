@@ -10,7 +10,7 @@ psi_full_avg10 = 1
 [disk]
 low_pct = 10
 critical_pct = 5
-paths = ["~", "/workspace"]
+paths = ["~"]
 
 [hysteresis]
 clear_critical_pct = 7
@@ -21,8 +21,9 @@ psi_full_clear = 0.5
 psi_some_clear = 2
 
 [quota]
-enabled = true
-usage_json = "/workspace/ai-usage/usage.json"
+enabled = false
+# Leave empty to read ${XDG_DATA_HOME:-$HOME/.local/share}/headroom/usage.json.
+usage_json = ""
 warn_left_pct = 20
 critical_left_pct = 10
 clear_margin = 2
@@ -33,9 +34,3 @@ recovery = true
 xmessage_timeout = 10
 max_popups = 3
 rate_limit_minutes = 15
-
-[paths]
-state = "~/.local/state/headroom/state.json"
-status = "~/.local/state/headroom/status.json"
-alerts = "~/.local/state/headroom/alerts.log"
-monitor = "~/.local/state/headroom/monitor.log"

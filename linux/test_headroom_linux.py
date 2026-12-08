@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from copy import deepcopy
+import os
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,17 +27,18 @@ VmRSS:	  1200 kB
 
 class ParsingTests(unittest.TestCase):
     def test_config(self):
-        self.assertEqual(headroom.load_config(Path(__file__).with_name("headroom.example.toml")),
-                         headroom.DEFAULTS)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.toml"
-            self.assertEqual(headroom.load_config(path), headroom.DEFAULTS)
+            defaults = headroom.load_config(path)
+            self.assertEqual(headroom.load_config(Path(__file__).with_name("headroom.example.toml")),
+                             defaults)
+            self.assertFalse(defaults["quota"]["enabled"])
             path.write_text('interval_seconds = 0.5\n[disk]\npath = "/tmp"\n')
             config = headroom.load_config(path)
             self.assertEqual(config["disk"], {"paths": ["/tmp"], "critical_pct": 5, "low_pct": 10})
             self.assertEqual(config["interval_seconds"], 0.5)
-            path.write_text('[disk]\npath = "/tmp"\npaths = ["~", "/workspace"]\n')
-            self.assertEqual(headroom.load_config(path)["disk"], headroom.DEFAULTS["disk"])
+            path.write_text('[disk]\npath = "/tmp"\npaths = ["~", "/var/tmp"]\n')
+            self.assertEqual(headroom.load_config(path)["disk"]["paths"], ["~", "/var/tmp"])
             for invalid in ('[]', '[""]', '[42]', '"/tmp"'):
                 with self.subTest(paths=invalid):
                     path.write_text(f"[disk]\npaths = {invalid}\n")
@@ -45,6 +47,28 @@ class ParsingTests(unittest.TestCase):
             path.write_text("interval_seconds = 0")
             with self.assertRaises(ValueError):
                 headroom.load_config(path)
+
+    def test_xdg_paths_and_quota_opt_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config"),
+                   "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data")}
+            with patch.dict(os.environ, env, clear=True):
+                path = headroom.config_path()
+                self.assertEqual(path, root / "config/headroom/config.toml")
+                path.parent.mkdir(parents=True)
+                config = headroom.load_config(path)
+                self.assertEqual(config["paths"]["status"], str(root / "state/headroom/status.json"))
+                with patch.object(headroom, "read_json") as read:
+                    headroom.Monitor(config, persistent=False).quotas()
+                    self.assertEqual(read.call_count, 1)
+                    read.assert_called_with(root / "state/headroom/state.json")
+                path.write_text("[quota]\nenabled = true\n")
+                usage = root / "data/headroom/usage.json"
+                usage.parent.mkdir(parents=True)
+                usage.write_text('{"plans": [{"id": "sample", "left": "50%"}]}')
+                monitor = headroom.Monitor(headroom.load_config(path), persistent=False)
+                self.assertEqual(monitor.quotas()["sample"]["left_pct"], 50)
 
     def test_usage(self):
         reset = "2026-12-07T19:30:00-05:00"
@@ -86,7 +110,8 @@ class ParsingTests(unittest.TestCase):
             (proc / "42/status").write_text(PROCESS)
             (proc / "7/status").write_text(PROCESS.replace("42", "7").replace("1200", "2400"))
             (proc / "3/status").write_text("Name: kernel\n")
-            self.assertEqual([p["pid"] for p in headroom.top_processes(5, proc)], [7, 42])
+            with patch.object(headroom.os, "getuid", return_value=42):
+                self.assertEqual([p["pid"] for p in headroom.top_processes(5, proc)], [42])
 
 
 class StateTests(unittest.TestCase):
@@ -140,8 +165,10 @@ class StateTests(unittest.TestCase):
         self.config["notification"]["rate_limit_minutes"] = 0
         for now, left in [(10, 9), (11, 9), (12, 12), (13, 12), (14, 12),
                           (15, 21), (16, 21), (17, 21), (18, 23), (19, 23), (20, 23),
-                          (21, 19), (22, 19), (30, 19), (31, 19), (32, 19), (33, 19)]:
-            self.monitor.update_quotas({"alpha": {"left_pct": left, "reset_at": 30}}, now)
+                          (21, 19), (22, 19), (30, None), (31, None), (32, 19), (33, 19)]:
+            plans = {} if left is None else {
+                "alpha": {"left_pct": left, "reset_at": 30 if now < 30 else 60}}
+            self.monitor.update_quotas(plans, now)
             if now in (14, 17, 20):
                 self.assertEqual(self.monitor.states["quota:alpha"].level, {14: 2, 17: 1, 20: 0}[now])
             if now == 31:
@@ -151,7 +178,7 @@ class StateTests(unittest.TestCase):
         self.assertEqual(self.monitor.states["quota:alpha"].consumed_reset, 30)
 
     def test_absent_quota_logged_once_and_breaks_sample_streak(self):
-        self.config["quota"]["usage_json"] = str(self.directory / "missing.json")
+        self.config["quota"].update(enabled=True, usage_json=str(self.directory / "missing.json"))
         self.monitor.update_quotas({"alpha": {"left_pct": 9, "reset_at": None}}, 10)
         with self.assertLogs(headroom.LOG, "INFO") as messages:
             for now in (11, 12):
@@ -165,14 +192,17 @@ class StateTests(unittest.TestCase):
         (self.directory / "pressure").mkdir()
         (self.directory / "pressure/memory").write_text(PSI)
         (self.directory / "usage.json").write_text(json.dumps({"plans": [
-            {"id": "alpha", "left": "29%", "notes": "private payload"}
+            {"id": "alpha", "left": "29%", "notes": "private payload"},
+            {"id": "expired", "left": "0%", "reset_at": "2000-01-01T00:00:00Z"}
         ]}))
-        self.config["quota"]["usage_json"] = str(self.directory / "usage.json")
+        self.config["quota"].update(enabled=True, usage_json=str(self.directory / "usage.json"))
         self.config["disk"]["paths"] = [str(self.directory)]
         self.monitor.proc = self.directory
         self.monitor.sample()
         snapshot = self.monitor.sample()
         self.assertEqual(snapshot["states"]["memory"], "Critical")
+        self.assertEqual(list(snapshot["quota"]), ["alpha"])
+        self.assertEqual(snapshot["quota"]["alpha"]["left_pct"], 29)
         status = self.directory / "status.json"
         self.assertEqual(json.loads(status.read_text()), snapshot)
         self.assertNotIn("private payload", status.read_text())
@@ -234,32 +264,36 @@ class StateTests(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
-    def test_inherited_and_rotated_sessions(self):
-        with tempfile.TemporaryDirectory() as root:
-            runtime = Path(root)
-            x11 = runtime / "x11"
-            x11.mkdir()
-            inherited, fallback = x11 / "X38", x11 / "X42"
-            inherited.touch()
-            fallback.touch()
-            buses = [runtime / f"xdg-runtime-box-{number}" / "bus" for number in (38, 42)]
-            available = {inherited, fallback, *buses}
-            with patch.dict(headroom.os.environ, {"DISPLAY": ":38"}, clear=True), patch.object(
-                    headroom, "socket_available", side_effect=available.__contains__):
-                self.assertEqual(headroom.resolve_session(x11, runtime), (":38", f"unix:path={buses[0]}"))
-                available.remove(inherited)
-                self.assertEqual(headroom.resolve_session(x11, runtime), (":42", f"unix:path={buses[1]}"))
+    def test_explicit_session_bus_works_without_display(self):
+        delivery = headroom.Delivery(headroom.DEFAULTS["notification"])
+        env = {"DBUS_SESSION_BUS_ADDRESS": "unix:abstract=test", "XDG_RUNTIME_DIR": "/unused"}
+        with patch.dict(os.environ, env, clear=True), patch.object(
+                headroom, "dbus_notify", return_value=True) as notify:
+            self.assertEqual(delivery.send("fixture"), "dbus")
+            notify.assert_awaited_once_with("unix:abstract=test", "fixture")
 
-    def test_popup_fallback_and_cap_without_launching(self):
+    def test_headless_fallback(self):
+        delivery = headroom.Delivery(headroom.DEFAULTS["notification"])
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/123"}, clear=True), patch.object(
+                headroom, "dbus_notify", return_value=False) as notify, patch.object(
+                headroom.subprocess, "Popen") as popen:
+            self.assertEqual(delivery.send("fixture"), "log-only")
+            notify.assert_awaited_once_with("unix:path=/run/user/123/bus", "fixture")
+            popen.assert_not_called()
+
+    def test_popup_uses_inherited_display_and_respects_cap(self):
         settings = deepcopy(headroom.DEFAULTS["notification"])
         settings["max_popups"] = 1
         delivery = headroom.Delivery(settings)
-        with patch.object(headroom, "resolve_session", return_value=(":42", "mock-bus")), patch.object(
-                headroom, "dbus_notify", return_value=False), patch.object(headroom.subprocess, "Popen") as popen:
+        env = {"DISPLAY": "localhost:10.0", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/unused"}
+        with patch.dict(os.environ, env, clear=True), patch.object(
+                headroom, "dbus_notify", return_value=False), patch.object(
+                headroom.subprocess, "Popen") as popen:
             popen.return_value.poll.return_value = None
             self.assertEqual(delivery.send("fixture"), "xmessage-launched")
             self.assertEqual(delivery.send("fixture"), "popup-limit")
-        self.assertEqual(popen.call_args.kwargs["env"]["DISPLAY"], ":42")
+            self.assertEqual(os.environ["DISPLAY"], "localhost:10.0")
+        self.assertNotIn("env", popen.call_args.kwargs)
         self.assertTrue(popen.call_args.kwargs["start_new_session"])
 
 

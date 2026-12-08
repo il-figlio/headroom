@@ -7,8 +7,6 @@ import json
 import logging
 import os
 import re
-import socket
-import stat
 import subprocess
 import tempfile
 import time
@@ -16,21 +14,38 @@ import tomllib
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
+from html import escape
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 STATE_DIR = Path("~/.local/state/headroom")
-CONFIG_PATH = Path("~/.config/headroom/config.toml")
+def xdg_home(variable, fallback):
+    path = Path(os.environ.get(variable, ""))
+    return path if path.is_absolute() else Path.home() / fallback
+
+
+def state_dir():
+    return xdg_home("XDG_STATE_HOME", ".local/state") / "headroom"
+
+
+def config_path():
+    return xdg_home("XDG_CONFIG_HOME", ".config") / "headroom/config.toml"
+
+
+def quota_path():
+    return xdg_home("XDG_DATA_HOME", ".local/share") / "headroom/usage.json"
+
+
 DEFAULTS = {
     "interval_seconds": 15,
     "top_n": 5,
     "memory": {"elevated_pct": 10, "critical_pct": 5,
                "psi_some_avg10": 5, "psi_full_avg10": 1},
-    "disk": {"low_pct": 10, "critical_pct": 5, "paths": ["~", "/workspace"]},
+    "disk": {"low_pct": 10, "critical_pct": 5, "paths": ["~"]},
     "hysteresis": {"clear_critical_pct": 7, "clear_low_pct": 12,
                    "enter_samples": 2, "exit_samples": 3,
                    "psi_full_clear": 0.5, "psi_some_clear": 2},
-    "quota": {"enabled": True, "usage_json": "/workspace/ai-usage/usage.json",
+    "quota": {"enabled": False, "usage_json": "",
               "warn_left_pct": 20, "critical_left_pct": 10, "clear_margin": 2},
     "notification": {"desktop": True, "recovery": True, "xmessage_timeout": 10,
                      "max_popups": 3, "rate_limit_minutes": 15},
@@ -66,6 +81,8 @@ def load_config(path):
                     "xmessage_timeout"}
     positive_keys = (integer_keys - {"top_n"}) | {"interval_seconds"}
     config = deepcopy(DEFAULTS)
+    config["paths"] = {key: str(state_dir() / Path(value).name)
+                       for key, value in config["paths"].items()}
     try:
         with path.expanduser().open("rb") as source:
             overrides = tomllib.load(source)
@@ -82,6 +99,11 @@ def load_config(path):
     if not paths or any(not isinstance(path, str) or not path.strip() or "\0" in path
                         for path in paths):
         raise ValueError("disk.paths must contain one or more non-empty paths")
+    for value in (*config["paths"].values(), config["quota"]["usage_json"]):
+        if "\0" in value:
+            raise ValueError("file paths must not contain NUL")
+    if any(not value.strip() for value in config["paths"].values()):
+        raise ValueError("state and log paths must not be empty")
     return config
 
 
@@ -93,6 +115,8 @@ def parse_memory(text):
     values = fields(text)
     total = int(values["MemTotal"].split()[0])
     available = int(values["MemAvailable"].split()[0])
+    if total <= 0 or not 0 <= available <= total:
+        raise ValueError("invalid /proc/meminfo totals")
     return {"total_kib": total, "available_kib": available,
             "available_pct": 100 * available / total}
 
@@ -106,7 +130,12 @@ def parse_psi(text):
         key = f"{kind}_avg10"
         for metric in metrics:
             if key in result and metric.startswith("avg10="):
-                result[key] = float(metric.split("=", 1)[1])
+                try:
+                    value = float(metric.split("=", 1)[1])
+                except ValueError:
+                    continue
+                if 0 <= value <= 100:
+                    result[key] = value
     return result
 
 
@@ -123,6 +152,7 @@ def top_processes(count, proc=Path("/proc")):
     if not count:
         return []
     processes = []
+    uid = os.getuid()
     for entry in proc.iterdir():
         if entry.name.isascii() and entry.name.isdecimal():
             try:
@@ -130,7 +160,7 @@ def top_processes(count, proc=Path("/proc")):
                     encoding="utf-8", errors="replace"))
             except (OSError, ValueError, KeyError, IndexError):
                 continue
-            if process:
+            if process and process["uid"] == uid:
                 processes.append(process)
     return sorted(processes, key=lambda p: (-p["rss_kib"], p["pid"]))[:count]
 
@@ -184,6 +214,7 @@ class State:
     samples: int = 0
     notified_at: float | None = None
     consumed_reset: float | None = None
+    window_reset: float | None = None
 
     def advance(self, raw, retained, enter_samples, exit_samples):
         """Return the former level only when a transition is confirmed."""
@@ -207,6 +238,7 @@ class State:
         if reset is not None and reset <= now and (
                 self.consumed_reset is None or reset > self.consumed_reset):
             self.level = self.samples = 0
+            self.notified_at = None
             self.consumed_reset = reset
 
 
@@ -216,14 +248,14 @@ def severity(critical, warning):
 
 def memory_levels(memory, config):
     pct = memory["available_pct"]
-    some = memory["some_avg10"] or 0
-    full = memory["full_avg10"] or 0
+    some = memory["some_avg10"]
+    full = memory["full_avg10"]
     limits, clear = config["memory"], config["hysteresis"]
     return (
-        severity(pct < limits["critical_pct"] or full >= limits["psi_full_avg10"],
-                 pct < limits["elevated_pct"] or some >= limits["psi_some_avg10"]),
-        severity(pct < clear["clear_critical_pct"] or full >= clear["psi_full_clear"],
-                 pct < clear["clear_low_pct"] or some >= clear["psi_some_clear"]),
+        severity(pct < limits["critical_pct"] or (full is not None and full >= limits["psi_full_avg10"]),
+                 pct < limits["elevated_pct"] or (some is not None and some >= limits["psi_some_avg10"])),
+        severity(pct < clear["clear_critical_pct"] or (full is not None and full >= clear["psi_full_clear"]),
+                 pct < clear["clear_low_pct"] or (some is not None and some >= clear["psi_some_clear"])),
     )
 
 
@@ -234,7 +266,10 @@ def disk_samples(paths, proc):
         mountinfo = ""
     mounts = []
     for line in mountinfo.splitlines():
-        mount = line.split()[4]  # Mount point in the Linux mountinfo format.
+        columns = line.split()
+        if len(columns) < 6:
+            continue
+        mount = columns[4]
         mounts.append(Path(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), mount)))
     mounts.sort(key=lambda mount: len(mount.parts), reverse=True)
 
@@ -261,52 +296,6 @@ def disk_samples(paths, proc):
     return disks
 
 
-def socket_available(path):
-    try:
-        if not stat.S_ISSOCK(path.stat().st_mode):
-            return False
-        with socket.socket(socket.AF_UNIX) as connection:
-            connection.settimeout(0.2)
-            connection.connect(str(path))
-        return True
-    except OSError:
-        return False
-
-
-def resolve_session(directory=Path("/tmp/.X11-unix"), runtime_root=Path("/tmp")):
-    inherited = os.environ.get("DISPLAY", "")
-    match = re.fullmatch(r"(?:unix)?:([0-9]+)(?:\.[0-9]+)?", inherited)
-    display, number = None, None
-    if match and socket_available(directory / f"X{match[1]}"):
-        display, number = inherited, match[1]
-    else:
-        candidates = []
-        for path in directory.glob("X*"):
-            if re.fullmatch(r"X[0-9]+", path.name):
-                try:
-                    candidates.append((path.stat().st_mtime_ns, path))
-                except OSError:
-                    continue
-        for _, path in sorted(candidates, reverse=True):
-            if socket_available(path):
-                number = path.name[1:]
-                display = f":{number}"
-                break
-
-    buses = []
-    if number is not None:
-        buses.append(runtime_root / f"xdg-runtime-box-{number}" / "bus")
-    if display == inherited or not inherited:
-        address = os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")
-        if address.startswith("unix:path=") and ";" not in address:
-            bus_path = Path(address.removeprefix("unix:path=").split(",", 1)[0])
-            buses.append(bus_path)
-        runtime = os.environ.get("XDG_RUNTIME_DIR")
-        if runtime:
-            buses.append(Path(runtime) / "bus")
-    return display, next((f"unix:path={bus}" for bus in buses if socket_available(bus)), None)
-
-
 async def dbus_notify(address, message):
     from dbus_next import Message, MessageType
     from dbus_next.aio import MessageBus
@@ -325,7 +314,7 @@ async def dbus_notify(address, message):
             reply = await bus.call(Message(
                 destination=owner.body[0], path="/org/freedesktop/Notifications",
                 interface=service, member="Notify", signature="susssasa{sv}i",
-                body=["Headroom", 0, "", "Headroom", message, [], {}, -1]))
+                body=["Headroom", 0, "", "Headroom", escape(message, quote=False), [], {}, -1]))
             return reply.message_type == MessageType.METHOD_RETURN
     finally:
         bus.disconnect()
@@ -339,7 +328,10 @@ class Delivery:
     def send(self, message):
         if not self.settings["desktop"]:
             return "desktop-disabled"
-        display, bus = resolve_session()
+        bus = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+        runtime = os.environ.get("XDG_RUNTIME_DIR")
+        if not bus and runtime and Path(runtime).is_absolute():
+            bus = f"unix:path={runtime}/bus"
         if bus:
             try:
                 if asyncio.run(dbus_notify(bus, message)):
@@ -348,16 +340,14 @@ class Delivery:
                 # The optional dependency or session may disappear between checks.
                 LOG.debug("D-Bus notification unavailable")
         self.popups = [popup for popup in self.popups if popup.poll() is None]
-        if display:
+        if os.environ.get("DISPLAY"):
             if len(self.popups) >= self.settings["max_popups"]:
                 return "popup-limit"
-            env = os.environ.copy()
-            env["DISPLAY"] = display
             try:
                 popup = subprocess.Popen(
                     ["xmessage", "-center", "-timeout", str(self.settings["xmessage_timeout"]),
                      "-title", "Headroom", message],
-                    env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+                    start_new_session=True, stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self.popups.append(popup)
                 return "xmessage-launched"
@@ -402,12 +392,8 @@ class Monitor:
         self.last_alert = {"timestamp": timestamp, "level": level, "key": key,
                            "message": message, "delivery": outcome}
 
-    def update(self, key, kind, levels, detail, now, reset=None):
+    def update(self, key, kind, levels, detail, now):
         state = self.states.setdefault(key, State())
-        previous_reset = state.consumed_reset
-        state.rearm(reset, now)
-        if previous_reset != state.consumed_reset:
-            LOG.info("Quota reset rearmed %s", json.dumps(key))
         clear = self.config["hysteresis"]
         former = state.advance(*levels, clear["enter_samples"], clear["exit_samples"])
         if former is None:
@@ -430,7 +416,10 @@ class Monitor:
         settings = self.config["quota"]
         if settings["enabled"]:
             try:
-                return parse_usage(read_json(Path(settings["usage_json"]).expanduser()))
+                path = settings["usage_json"]
+                plans = parse_usage(read_json(Path(path).expanduser() if path else quota_path()))
+                self.quota_error = False
+                return plans
             except (OSError, ValueError):
                 if not self.quota_error:
                     LOG.info("Quota data missing or unreadable")
@@ -439,7 +428,10 @@ class Monitor:
 
     def sample(self):
         now = time.time()
-        memory = parse_memory((self.proc / "meminfo").read_text())
+        try:
+            memory = parse_memory((self.proc / "meminfo").read_text())
+        except (KeyError, IndexError) as error:
+            raise ValueError("missing required fields in /proc/meminfo") from error
         try:
             psi = (self.proc / "pressure/memory").read_text()
         except OSError:
@@ -448,7 +440,8 @@ class Monitor:
 
         disks = disk_samples(self.config["disk"]["paths"], self.proc)
 
-        quotas = self.quotas()
+        quotas = {key: plan for key, plan in self.quotas().items()
+                  if plan["reset_at"] is None or plan["reset_at"] > now}
         top = top_processes(self.config["top_n"], self.proc)
         if self.persistent:
             self.update("memory", "memory", memory_levels(memory, self.config),
@@ -492,19 +485,24 @@ class Monitor:
         critical, warn = settings["critical_left_pct"], settings["warn_left_pct"]
         margin = settings["clear_margin"]
         for key, state in self.states.items():
-            if key.startswith("quota:") and key[6:] not in quotas:
-                state.samples = 0
+            if key.startswith("quota:"):
+                state.rearm(state.window_reset, now)
+                if key[6:] not in quotas:
+                    state.samples = 0
         for plan_id, plan in quotas.items():
+            state = self.states.setdefault(f"quota:{plan_id}", State())
+            if plan["reset_at"] is not None:
+                state.window_reset = plan["reset_at"]
             pct = plan["left_pct"]
             levels = (severity(pct <= critical, pct <= warn),
                       severity(pct <= critical + margin, pct <= warn + margin))
             self.update(f"quota:{plan_id}", "quota", levels, f"{pct:g}% left",
-                        now, plan["reset_at"])
+                        now)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=CONFIG_PATH)
+    parser.add_argument("--config", type=Path, default=config_path())
     parser.add_argument("command", choices=("run", "once", "status", "top", "test-notify"))
     args = parser.parse_args()
     try:
@@ -522,7 +520,7 @@ def main():
             print(Delivery(config["notification"]).send("Headroom test notification"))
         else:
             log_path = Path(config["paths"]["monitor"]).expanduser()
-            lock_dir = STATE_DIR.expanduser()
+            lock_dir = state_dir()
             lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             with (lock_dir / "run.lock").open("a") as lock:
                 try:

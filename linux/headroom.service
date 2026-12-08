@@ -3,7 +3,7 @@ Description=Headroom Linux resource monitor
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 %h/.local/lib/headroom/headroom_linux.py run
+ExecStart=%h/.local/bin/headroom-linux run
 Restart=on-failure
 RestartSec=5
 UMask=0077

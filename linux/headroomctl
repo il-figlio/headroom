@@ -3,9 +3,13 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 script="$root/headroomctl"
-state="$HOME/.local/state/headroom"
+state_base=${XDG_STATE_HOME:-}
+[[ "$state_base" = /* ]] || state_base="$HOME/.local/state"
+state="$state_base/headroom"
 pidfile="$state/headroom.pid"
-desktop="$HOME/.config/autostart/headroom.desktop"
+config_base=${XDG_CONFIG_HOME:-}
+[[ "$config_base" = /* ]] || config_base="$HOME/.config"
+desktop="$config_base/autostart/headroom.desktop"
 python=${HEADROOM_PYTHON:-/usr/bin/python3}
 
 running() {
@@ -23,11 +27,11 @@ supervise() {
     printf '%s\n' "$BASHPID" > "$pidfile"
     while true; do
         started=$SECONDS
-        "$python" "$root/headroom_linux.py" run &
+        "$python" "$root/headroom_linux.py" run 8>&- &
         child=$!
         wait "$child" || :
         if (( SECONDS - started >= 60 )); then delay=1; fi
-        sleep "$delay" &
+        sleep "$delay" 8>&- &
         child=$!
         wait "$child" || :
         child=
@@ -109,10 +113,10 @@ from collections import deque
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
-from headroom_linux import CONFIG_PATH, STATE_DIR, load_config
+from headroom_linux import config_path, load_config, state_dir
 
-paths = load_config(CONFIG_PATH)["paths"]
-for path in (Path(paths["alerts"]), Path(paths["monitor"]), STATE_DIR / "supervisor.log"):
+paths = load_config(config_path())["paths"]
+for path in (Path(paths["alerts"]), Path(paths["monitor"]), state_dir() / "supervisor.log"):
     path = path.expanduser()
     try:
         with path.open() as log:
