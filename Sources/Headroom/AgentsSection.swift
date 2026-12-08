@@ -55,7 +55,7 @@ struct AgentsSection: View {
                     stat("Tokens today", TokenFormat.compact(agents.todayTokens))
                     stat("Est. cost", agents.todayCostUSD.map { "~" + TokenFormat.usd($0) } ?? "—")
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                    .glassCard()
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
                 if agents.unpricedTokensToday > 0 {
                     Text("At least \(TokenFormat.compact(agents.unpricedTokensToday)) of today's tokens have no known price — the estimate only covers models with known prices.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -84,7 +84,7 @@ struct AgentsSection: View {
                     VStack(spacing: 2) {
                         ForEach(recent, id: \.filePath) { sessionRow($0) }
                     }.padding(10)
-                        .glassCard(radius: 10, tint: 0.035)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.03)))
                     if let scannedAt = agents.scannedAt {
                         HStack(spacing: 3) {
                             Text("Sessions as of")

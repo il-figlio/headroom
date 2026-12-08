@@ -4,13 +4,6 @@ import SwiftUI
 /// Titled window for an accessory app: Esc and ⌘W close it (there is no
 /// visible menu bar to carry a Close item).
 final class UtilityWindow: NSWindow {
-    /// Let the content's glass backdrop blend behind the window. Keep the
-    /// title bar, resizing, and window controls native.
-    func enableGlassContent() {
-        isOpaque = false
-        backgroundColor = .clear
-    }
-
     override func cancelOperation(_ sender: Any?) { performClose(nil) }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
@@ -50,7 +43,6 @@ final class UtilityWindows: NSObject, NSWindowDelegate {
             let host = NSHostingController(rootView: content())
             let window = UtilityWindow(contentViewController: host)
             window.styleMask = [.titled, .closable]
-            window.enableGlassContent()
             window.title = title
             window.isReleasedWhenClosed = false
             window.delegate = self

@@ -67,14 +67,10 @@ struct NotchView: View {
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).help("Headroom: \(monitor.memory.pressure.title) memory pressure, \(MemoryFormat.string(monitor.disk.free)) disk free")
                     .accessibilityLabel("Open memory pressure panel")
-            }.foregroundStyle(.white).frame(height: topHeight).background(Color.black)
-            if expanded {
-                PanelView(monitor: monitor, close: close, isNotch: true)
-                    .frame(maxWidth: .infinity)
-                    .background(alignment: .center) { PanelSurface(shape: Rectangle(), isNotch: true) }
-            }
+            }.foregroundStyle(.white).frame(height: topHeight)
+            if expanded { PanelView(monitor: monitor, close: close, isNotch: true) }
         }
-        .clipShape(NotchShape())
+        .background(Color.black).clipShape(NotchShape())
         .preferredColorScheme(.dark)
         .onExitCommand(perform: close)
     }

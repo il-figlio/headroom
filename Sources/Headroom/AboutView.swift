@@ -34,7 +34,6 @@ struct AboutView: View {
         .padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 20)
         .frame(width: 380)
         .fixedSize(horizontal: false, vertical: true)
-        .glassWindowBackground()
     }
 
     /// Bundled by build.sh next to the icon.

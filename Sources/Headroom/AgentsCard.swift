@@ -89,7 +89,7 @@ struct AgentsCard: View {
             }
         }.padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard(radius: 14, tint: isNotch ? 0.06 : 0.045)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(isNotch ? 0.055 : 0.035)))
             .padding(.horizontal, 16).padding(.top, 8)
     }
 

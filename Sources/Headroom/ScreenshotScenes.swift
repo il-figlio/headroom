@@ -97,7 +97,7 @@ private struct DesktopScene: View {
                 }
             }
             Popover(arrowX: itemCenter - popoverX, arrow: Self.arrow) {
-                PanelView(monitor: monitor, close: {}, usesNativePopover: true)
+                PanelView(monitor: monitor, close: {})
             }
             .frame(width: panel.width, height: panel.height + Self.arrow.height)
             .shadow(color: .black.opacity(0.45), radius: 22, y: 12)

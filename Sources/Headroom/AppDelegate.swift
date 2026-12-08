@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         PanelWidgets.shared.changed = { [weak self] in self?.resizePanels(); self?.monitor.widgetsChanged() }
         preferences.changed = { [weak self] in self?.resizePanels(); self?.monitor.limitsChanged() }
         preferences.claudeCodeReadingForgotten = { [weak self] in self?.monitor.dropClaudeCodeReading() }
-        popover.contentViewController = NSHostingController(rootView: PanelView(monitor: monitor, close: { [weak self] in self?.closePanel() }, usesNativePopover: true))
+        popover.contentViewController = NSHostingController(rootView: PanelView(monitor: monitor, close: { [weak self] in self?.closePanel() }))
         monitor.changed = { [weak self] in self?.updateIndicator() }
         monitor.placementChanged = { [weak self] in self?.place() }
         monitor.openActivityMonitor = {
@@ -138,7 +138,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let window = UtilityWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             window.title = "Headroom · Trends"
-            window.enableGlassContent()
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: HistoryView(monitor: monitor))
             window.center()
