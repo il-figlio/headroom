@@ -135,7 +135,7 @@ described in [SECURITY.md](SECURITY.md). Changes are listed in
 
 Thanks to [CodexBar](https://github.com/steipete/CodexBar) by Peter
 Steinberger, whose documentation of the Codex and Claude usage endpoints
-(including Claude's per-model weekly windows and Keychain change detection)
+(including Claude's per-model weekly windows)
 informed Limits. Headroom re-implements that behavior from the
 documentation and contains no CodexBar code. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

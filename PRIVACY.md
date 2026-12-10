@@ -98,7 +98,7 @@ about them.
 On new installs, Limits is off until you turn it on. While it is off,
 Headroom reads no sign-ins, runs no command-line tools, and makes no usage
 requests. It doesn't look for sign-ins either: Settings doesn't check
-whether a sign-in file or Keychain item exists and doesn't list Ante
+whether a sign-in file exists and doesn't list Ante
 account names. Turning Limits off forgets any token held in memory and
 deletes `quota-cache.json`. When Limits is on, Headroom shows your Codex
 and Claude plan usage by reusing sign-ins that are already on your Mac. It
@@ -115,7 +115,6 @@ which Headroom doesn't do.
 | Codex (ChatGPT plan) | `~/.codex/auth.json`, written by the Codex CLI, opened read-only: the access token and account ID | `https://chatgpt.com/backend-api/wham/usage` |
 | Claude (Claude Code sign-in, file) | `~/.claude/.credentials.json`, if it exists: the access token, its expiry, and the plan name. Tried first | `https://api.anthropic.com/api/oauth/usage` |
 | Claude (Ante single sign-in) | `~/.ante/auth/credentials/oauth/anthropic.json`, Ante's original single-file sign-in, if it exists. Tried second | `https://api.anthropic.com/api/oauth/usage` |
-| Claude (Claude Code sign-in, Keychain) | The `Claude Code-credentials` item in your login Keychain, read only when neither file gives a usable token (missing, in a format Headroom doesn't read, or expired). Headroom checks that the item exists and when it last changed without reading its contents, and reads the token only to make the usage request. It never shows a Keychain prompt. Turn this off with **Use Claude Code's Keychain sign-in** in Settings → Limits (on by default) | `https://api.anthropic.com/api/oauth/usage` |
 | Claude accounts in Ante (for example Personal and Work) | Requires the Ante CLI at `~/.ante/bin/ante`. Headroom lists only the **file names** in `~/.ante/auth/credentials/oauth/anthropic/`, which are the account names. The files themselves aren't opened | No direct connection. Headroom runs `~/.ante/bin/ante usage anthropic/<account> --json`, stops it after 20 seconds, and Ante fetches the usage itself |
 
 Details:
@@ -126,16 +125,11 @@ Details:
 - Both the Codex and the Claude requests identify themselves as `Headroom`.
 - Usage requests don't follow redirects, so a token is sent only to the
   address in the table.
-- The Keychain is never read in a way that can prompt you: if macOS would
-  need to ask for permission, the read fails and Limits shows that Claude
-  usage is unavailable. With **Use Claude Code's Keychain sign-in** turned
-  off, Headroom doesn't touch the Keychain at all, and turning it off drops
-  a token that came from the Keychain right away, along with the Claude
-  Code reading on the card and in `quota-cache.json`. A reading that came
-  from a sign-in file can go too; the next successful check brings it back.
+- Headroom never reads the login Keychain, including Claude Code's
+  `Claude Code-credentials` item, so it can't cause a Keychain prompt.
 - When a sign-in changes (for example, after Claude Code renews it or you
-  sign in to a different account), Headroom notices from the file's or
-  Keychain item's modification time, without reading the secret to check.
+  sign in to a different account), Headroom notices from the file's
+  modification time, without reading it to check.
   It notices on the next poll even if the previous token still works, so
   Limits then shows the new account.
 - While any named Ante account exists, Headroom shows those accounts and
@@ -148,8 +142,7 @@ Details:
   names, and credit balance) are saved to `quota-cache.json` in Headroom's
   data folder so they show instantly after relaunch. No tokens are saved.
   The file is deleted when you turn Limits off, and also while Limits is on
-  once no sign-in is left (you signed out of the tools, or turned off
-  Keychain use and the Keychain item was the only sign-in); the Limits card
+  once no sign-in is left (you signed out of the tools); the Limits card
   is then cleared and anything held in memory is forgotten.
 - Polling happens about every 15 minutes and when you open the panel, and
   stops while a provider asks Headroom to back off (rate limits are

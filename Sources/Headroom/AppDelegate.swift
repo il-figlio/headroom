@@ -39,7 +39,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentSize = PanelMetrics.size()
         PanelWidgets.shared.changed = { [weak self] in self?.resizePanels(); self?.monitor.widgetsChanged() }
         preferences.changed = { [weak self] in self?.resizePanels(); self?.monitor.limitsChanged() }
-        preferences.claudeCodeReadingForgotten = { [weak self] in self?.monitor.dropClaudeCodeReading() }
         popover.contentViewController = NSHostingController(rootView: PanelView(monitor: monitor, close: { [weak self] in self?.closePanel() }))
         monitor.changed = { [weak self] in self?.updateIndicator() }
         monitor.placementChanged = { [weak self] in self?.place() }

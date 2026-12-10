@@ -114,7 +114,7 @@ private struct StubSource: QuotaSource {
     let fetched = [reading(nil, windows: w), claudeCode, reading("work", windows: w), reading("personal", windows: w)]
     #expect(fetched.map(\.id) == ["codex", "claude", "claude/work", "claude/personal"])
 
-    // Claude Code's sign-in went (Keychain use turned off); Codex and one Ante account remain.
+    // Claude Code's sign-in went (signed out); Codex and one Ante account remain.
     let remaining: [any QuotaSource] = [StubSource(provider: .codex)] + work
     #expect(QuotaMerge.keep(fetched, stillOfferedBy: remaining).map(\.id) == ["codex", "claude/work"])
     // Claude Code's own sign-in is told apart from the Ante accounts.
@@ -123,36 +123,4 @@ private struct StubSource: QuotaSource {
     #expect(QuotaMerge.keep(fetched, stillOfferedBy: []).isEmpty)
     let all: [any QuotaSource] = [StubSource(provider: .codex), StubSource(provider: .claude)] + work
     #expect(QuotaMerge.keep(Array(fetched.prefix(3)), stillOfferedBy: all).map(\.id) == ["codex", "claude", "claude/work"])
-}
-
-@Test func quotaCacheDropTakesOutOnlyTheNamedReadings() {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("quota-drop-\(UUID().uuidString)/quota-cache.json")
-    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-    QuotaCache.drop(["claude"], at: url)  // nothing there yet: fine
-    #expect(!FileManager.default.fileExists(atPath: url.path))
-
-    var claudeCode = QuotaReading(provider: .claude)
-    claudeCode.windows = w
-    QuotaCache.save([reading(nil, windows: w), claudeCode, reading("work", windows: w)], to: url)
-    #expect(QuotaSources.claudeCodeReadingID == claudeCode.id)
-
-    QuotaCache.drop(["absent"], at: url)
-    #expect(QuotaCache.load(url).map(\.id) == ["codex", "claude", "claude/work"])
-    QuotaCache.drop([QuotaSources.claudeCodeReadingID], at: url)
-    #expect(QuotaCache.load(url).map(\.id) == ["codex", "claude/work"], "the Ante account's reading is another id")
-    // Saving an error-only reading afterwards can't bring the old values back.
-    var failed = QuotaReading(provider: .claude)
-    failed.error = "Claude sign-in expired"
-    QuotaCache.save([reading(nil, windows: w), failed, reading("work", windows: w)], to: url)
-    #expect(QuotaCache.load(url).first { $0.id == "claude" }?.windows.isEmpty == true)
-
-    QuotaCache.drop(["codex", "claude", "claude/work"], at: url)
-    #expect(!FileManager.default.fileExists(atPath: url.path), "an emptied cache is deleted")
-}
-
-/// Turning Keychain use off is counted, so a poll can tell it happened while it ran.
-@Test func keychainForgetsAreCounted() {
-    let before = QuotaSources.keychainForgetCount
-    QuotaSources.forgetKeychainSignIn()
-    #expect(QuotaSources.keychainForgetCount > before)
 }

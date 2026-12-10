@@ -73,24 +73,13 @@ held in memory and deletes `quota-cache.json`.
   credits. An API-key-only sign-in has no plan limits to show.
 - **Claude** uses the first sign-in that has an unexpired token, in this
   order: Claude Code's `~/.claude/.credentials.json`, Ante's original
-  single-file sign-in `~/.ante/auth/credentials/oauth/anthropic.json`, and
-  then, when neither file gives a usable token (missing, in a format
-  Headroom doesn't read, or expired), the `Claude Code-credentials` item in
-  your login Keychain. It asks `api.anthropic.com/api/oauth/usage` for the
+  single-file sign-in `~/.ante/auth/credentials/oauth/anthropic.json`. It
+  never reads the login Keychain, so a Claude Code sign-in stored only
+  there (no credentials file) shows no Claude row. It asks `api.anthropic.com/api/oauth/usage` for the
   5-hour window, the weekly window, and model-specific weekly windows (for
   example Sonnet or Opus) when Anthropic reports them.
-- **Keychain without prompts.** Headroom checks that the Keychain item
-  exists without reading it, and reads the token only to make the usage
-  request. The read never shows a Keychain prompt: if macOS would need to
-  ask you, it fails quietly and Limits says Claude usage is unavailable.
-  **Use Claude Code's Keychain sign-in** in Settings → Limits (on by
-  default) turns Keychain use off entirely. Turning it off drops a token
-  that came from the Keychain right away, and takes the Claude Code reading
-  off the card and out of the saved readings. A reading that came from a
-  sign-in file can go too; the next successful check brings it back.
 - **Sign-in changes.** Headroom notices a changed sign-in from the
-  modification time of the file or Keychain item, without reading the
-  secret to check. It notices on the next poll even when the previous token
+  file's modification time, without reading it to check. It notices on the next poll even when the previous token
   still works, so after you switch accounts Limits shows the new one.
 - **Named Claude accounts from Ante.** Separate rows for accounts such as
   Personal and Work need the Ante CLI installed at `~/.ante/bin/ante`, with
@@ -114,8 +103,7 @@ held in memory and deletes `quota-cache.json`.
   unexpected response, not as a network error.
 - **Nothing without a sign-in.** If no provider sign-in exists, nothing is
   fetched and the card stays hidden. When the last sign-in goes away while
-  Limits is on (you signed out of the tools, or turned off Keychain use and
-  the Keychain item was the only sign-in), the card is cleared,
+  Limits is on (you signed out of the tools), the card is cleared,
   `quota-cache.json` is deleted, and anything held in memory is forgotten.
 
 ### Supported and not supported
@@ -123,7 +111,7 @@ held in memory and deletes `quota-cache.json`.
 | Tool | Supported | Why |
 | --- | --- | --- |
 | Codex (ChatGPT plan) | Yes | Reuses the Codex CLI's sign-in file |
-| Claude (Claude Code) | Yes | Reuses Claude Code's sign-in file or Keychain item |
+| Claude (Claude Code) | Yes | Reuses Claude Code's sign-in file |
 | Claude, named accounts | Yes, with the Ante CLI | Ante reads its own sign-ins and fetches the usage |
 | Gemini, Cursor, Copilot, Windsurf, and others | No | Their usage would require browser cookies, a new sign-in, or refreshing and writing tokens, none of which Headroom does |
 

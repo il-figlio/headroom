@@ -1,11 +1,10 @@
 import Foundation
-import Security
 import Testing
 @testable import HeadroomCore
 
 /// Credential parsing, response mapping and source gating, in a throwaway
-/// home with fake tokens. The Claude source gets no Keychain and an HTTP
-/// closure that fails the check if it is ever called.
+/// home with fake tokens. The Claude source gets an HTTP closure that
+/// fails the check if it is ever called.
 @Suite struct QuotaTests {
     private let home: URL
 
@@ -21,9 +20,9 @@ import Testing
         try? contents.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    /// A Claude source that can reach neither the Keychain nor the network.
+    /// A Claude source that can't reach the network.
     private func offlineClaude() -> ClaudeQuotaSource {
-        ClaudeQuotaSource(keychain: UnusedKeychain(), keychainAllowed: { false }, http: { url, _ in
+        ClaudeQuotaSource(http: { url, _ in
             Issue.record("unexpected request to \(url)")
             throw URLError(.notConnectedToInternet)
         })
@@ -85,11 +84,10 @@ import Testing
     }
 
     @Test func claudeCredentialsMissing() {
-        // No Keychain passed: the real login Keychain is never consulted.
         #expect(throws: (any Error).self) { try ClaudeQuotaSource.readCredentials(home: home) }
     }
 
-    @Test func anteOAuthFileNeedsNoKeychain() throws {
+    @Test func anteOAuthFileIsASignIn() throws {
         defer { cleanUp() }
         write(".ante/auth/credentials/oauth/anthropic.json", #"{"access_token":"ante-token","refresh_token":"owned-by-ante","expires_at":"2099-01-01T00:00:00Z","scopes":["user:profile"]}"#)
         let creds = try ClaudeQuotaSource.readCredentials(home: home)
@@ -121,18 +119,6 @@ import Testing
         #expect(reading.error?.contains("sign-in expired") == true)
         let stored = try String(contentsOf: home.appendingPathComponent(".ante/auth/credentials/oauth/anthropic.json"), encoding: .utf8)
         #expect(stored == record)
-    }
-
-    @Test func claudeKeychainConsentIsNotInteractive() {
-        let attempts = Counter()
-        let keychain = SystemClaudeKeychain { query, _ in
-            attempts.increment()
-            let attributes = query as NSDictionary
-            #expect(attributes[kSecUseAuthenticationUI] as? String == kSecUseAuthenticationUIFail as String)
-            return errSecInteractionNotAllowed
-        }
-        #expect(keychain.readSecret() == .needsPrompt)
-        #expect(attempts.value == 1)
     }
 
     @Test func claudeExpiredCredentialsRemainUnchanged() async throws {
@@ -247,23 +233,4 @@ import Testing
         #expect(readings.first?.windows.first?.resetsAt != nil)
         #expect(readings.allSatisfy { $0.plan == "Max" && $0.error == nil })
     }
-}
-
-/// Stands in where a Keychain is required but must never be consulted.
-private struct UnusedKeychain: ClaudeKeychain {
-    func itemInfo() -> KeychainItemInfo? {
-        Issue.record("Keychain attributes were read")
-        return nil
-    }
-    func readSecret() -> KeychainSecret {
-        Issue.record("Keychain secret was read")
-        return .missing
-    }
-}
-
-private final class Counter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    var value: Int { lock.lock(); defer { lock.unlock() }; return count }
-    func increment() { lock.lock(); count += 1; lock.unlock() }
 }

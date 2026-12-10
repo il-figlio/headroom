@@ -11,6 +11,12 @@ download.
 ## [1.0.0]
 
 ### Changed
+- Limits no longer reads Claude Code's sign-in from the login Keychain, and
+  the **Use Claude Code's Keychain sign-in** setting is gone. macOS could
+  show its “wants to use your confidential information” password sheet for
+  that read even though Headroom asked it not to. Claude usage now comes
+  only from `~/.claude/.credentials.json` or Ante's sign-ins; a Claude Code
+  sign-in kept only in the Keychain no longer shows a Claude row.
 - Agents parses common UTC timestamps faster on Apple Silicon running
   macOS 14 or later, without changing saved timestamps or token totals.
   Intel and macOS 13 use the previous parser.
@@ -35,12 +41,7 @@ download.
   answer could depend on an unrelated earlier error and hold up the history
   move.
 - A Limits reading whose sign-in went away while it was being fetched (for
-  example after turning off Keychain use) is no longer shown or saved.
-- Turning off **Use Claude Code's Keychain sign-in** also takes the Claude
-  Code reading off the Limits card and out of the saved readings. Before,
-  an expired sign-in file could keep the Keychain sign-in's last values on
-  screen. A reading that came from a sign-in file can go too; the next
-  successful check brings it back.
+  example after signing out) is no longer shown or saved.
 
 ## [0.9.0] - 2026-11-28
 

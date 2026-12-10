@@ -5,12 +5,13 @@ import FoundationNetworking
 
 // MARK: - Claude (Anthropic subscription quota via the OAuth usage endpoint)
 
-/// Reads Claude Code's sign-in (its credentials file, or its login-Keychain
-/// item read with UI disabled) or Ante's single OAuth file, and calls
+/// Reads Claude Code's sign-in file or Ante's single OAuth file, and calls
 /// `api.anthropic.com/api/oauth/usage` as Headroom (its own User-Agent, the
 /// same one the Codex request sends). Never refreshes or writes a token:
 /// Claude Code and Ante refresh their own records, and a poll re-reads them
-/// as soon as the sign-in's modification dates change.
+/// as soon as the sign-in's modification dates change. The login Keychain
+/// is never read: macOS can show its password sheet for that read even
+/// when it is asked not to.
 public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
     public let provider: AgentKind = .claude
     static let claudeFile = ".claude/.credentials.json"
@@ -20,19 +21,15 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
     private static let usageURL = URL(string: "https://api.anthropic.com/api/oauth/usage")!
 
     static let signInChangedMessage = "Claude Code sign-in changed — refreshing"
-    static let keychainPromptMessage =
-        "Claude Code's Keychain sign-in can't be read without a prompt. Run `claude` once, or turn off Keychain use in Settings."
     static let missingMessage = "No Claude sign-in found — run `claude` to sign in."
     static func expiredMessage(_ origin: Origin) -> String {
         "Claude sign-in expired — run `\(origin.command)` to sign in again."
     }
 
-    private let keychain: any ClaudeKeychain
-    private let keychainAllowed: @Sendable () -> Bool
     private let http: QuotaHTTP.Get
 
     private let lock = NSLock()
-    /// The last credential read, kept in memory only, so the Keychain secret
+    /// The last credential read, kept in memory only, so the sign-in file
     /// isn't re-read on every poll. Used only while the sign-in still looks
     /// the way it did when this was read (`cachedStamp`).
     private var cachedCredentials: Credentials?
@@ -42,21 +39,15 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
     private var failureStamp: SignInStamp?
     /// A sign-in change was noticed; the next fetch skips any Retry-After gate.
     private var retryPending = false
-    /// Where the credential behind `state`'s last good reading came from.
-    private var lastGoodOrigin: Origin?
 
-    public convenience init() { self.init(keychain: SystemClaudeKeychain()) }
+    public convenience init() { self.init(http: { try await QuotaHTTP.get($0, headers: $1) }) }
 
-    init(keychain: any ClaudeKeychain,
-         keychainAllowed: @escaping @Sendable () -> Bool = { QuotaSettings.useClaudeKeychain },
-         http: @escaping QuotaHTTP.Get = { try await QuotaHTTP.get($0, headers: $1) }) {
-        self.keychain = keychain
-        self.keychainAllowed = keychainAllowed
+    init(http: @escaping QuotaHTTP.Get) {
         self.http = http
     }
 
     enum Origin: Sendable, Equatable {
-        case claudeFile, anteFile, keychain
+        case claudeFile, anteFile
         /// The CLI that renews this sign-in.
         var command: String { self == .anteFile ? "ante" : "claude" }
     }
@@ -75,24 +66,14 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
         var errorDescription: String? { message }
     }
 
-    /// The Keychain, or nil while the setting (or Limits) is off. Every
-    /// Keychain call goes through here.
-    private var allowedKeychain: (any ClaudeKeychain)? { keychainAllowed() ? keychain : nil }
-
     // MARK: Discovery (existence and metadata only)
 
-    public func hasCredentials(home: URL) -> Bool {
-        credentialPaths.contains { FileManager.default.fileExists(atPath: home.appendingPathComponent($0).path) }
-            || allowedKeychain?.itemInfo() != nil
-    }
-
-    /// Which Claude sign-ins exist, for Settings: Claude Code's file, its
-    /// Keychain item, Ante's single file. Nothing is opened or read.
+    /// Which Claude sign-ins exist, for Settings: Claude Code's file and
+    /// Ante's single file. Nothing is opened or read.
     func detectedOrigins(home: URL) -> [Origin] {
         let exists = { FileManager.default.fileExists(atPath: home.appendingPathComponent($0).path) }
         var origins: [Origin] = []
         if exists(Self.claudeFile) { origins.append(.claudeFile) }
-        if allowedKeychain?.itemInfo() != nil { origins.append(.keychain) }
         if exists(Self.anteFile) { origins.append(.anteFile) }
         return origins
     }
@@ -101,11 +82,10 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
         func modified(_ path: String) -> Date? {
             (try? FileManager.default.attributesOfItem(atPath: home.appendingPathComponent(path).path))?[.modificationDate] as? Date
         }
-        return SignInStamp(claudeFile: modified(Self.claudeFile), anteFile: modified(Self.anteFile),
-                           keychain: allowedKeychain?.itemInfo())
+        return SignInStamp(claudeFile: modified(Self.claudeFile), anteFile: modified(Self.anteFile))
     }
 
-    /// True once per change to the sign-in files' or Keychain item's
+    /// True once per change to the sign-in files'
     /// modification dates after a credential failure; the next fetch then
     /// retries even inside a Retry-After gate. Free when nothing failed
     /// (a change is then picked up by the next fetch, which never reuses a
@@ -146,48 +126,15 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
         cachedStamp = nil
         failureStamp = nil
         retryPending = false
-        lastGoodOrigin = nil
         lock.unlock()
         state.forget()
     }
 
-    /// "Use Claude Code's Keychain sign-in" was turned off: drops a token
-    /// read from the Keychain, and the last good reading fetched with one,
-    /// right away, so neither waits in memory for a fetch that may never
-    /// come (the source isn't polled without another sign-in). A file
-    /// sign-in's token and readings are kept. A fetch that is using a
-    /// Keychain token as the setting goes off drops what it got on landing.
-    ///
-    /// Returns true unless the last good reading is known to come from a
-    /// file sign-in: the Claude Code reading on screen or in the cache may
-    /// then have been fetched with the Keychain token (it may also date from
-    /// an earlier launch, whose origin isn't known) and must go as well.
-    @discardableResult
-    public func forgetKeychainSignIn() -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        if cachedCredentials?.origin == .keychain {
-            cachedCredentials = nil
-            cachedStamp = nil
-        }
-        if lastGoodOrigin == .keychain {
-            lastGoodOrigin = nil
-            state.dropLastGood()
-        }
-        return lastGoodOrigin == nil
-    }
-
-    /// Checks only: the origin of the cached credential, if any.
-    var cachedOrigin: Origin? {
-        lock.lock(); defer { lock.unlock() }
-        return cachedCredentials?.origin
-    }
-
     // MARK: Credentials
 
-    /// A usable file token first; else Claude Code's Keychain item, read with
-    /// UI disabled; else an error naming the fix. An expired file never
-    /// hides a valid Keychain sign-in.
-    static func readCredentials(home: URL, keychain: (any ClaudeKeychain)? = nil, now: Date = Date()) throws -> Credentials {
+    /// A usable token from Claude Code's file, then Ante's; else an error
+    /// naming the fix.
+    static func readCredentials(home: URL, now: Date = Date()) throws -> Credentials {
         var expired: Credentials?
         func noteExpired(_ creds: Credentials) {
             // Prefer Claude Code's fix over Ante's when both are expired.
@@ -198,23 +145,6 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
             creds.origin = origin
             if !creds.isExpired(now) { return creds }
             noteExpired(creds)
-        }
-        if let keychain {
-            switch keychain.readSecret() {
-            case .found(let data):
-                guard var creds = parse(data) else {
-                    throw CredentialError(message: "Claude Code's Keychain sign-in isn't in a format Headroom reads.")
-                }
-                creds.origin = .keychain
-                if !creds.isExpired(now) { return creds }
-                noteExpired(creds)
-            case .missing:
-                break
-            case .needsPrompt:
-                throw CredentialError(message: keychainPromptMessage)
-            case .failed(let status):
-                throw CredentialError(message: "Couldn't read Claude Code's Keychain sign-in (error \(status)).")
-            }
         }
         if let expired { throw CredentialError(message: expiredMessage(expired.origin)) }
         throw CredentialError(message: missingMessage)
@@ -242,18 +172,17 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
 
     /// The cached credential while it is still good for a minute and the
     /// sign-in is unchanged since it was read; otherwise a fresh read. A
-    /// switched account, a deleted sign-in or Keychain use being turned off
-    /// all change `stamp`, so none of them can leave an old token in use.
+    /// switched account or a deleted sign-in changes `stamp`, so neither
+    /// can leave an old token in use.
     private func validCredentials(home: URL, stamp: SignInStamp) throws -> Credentials {
         lock.lock(); defer { lock.unlock() }
         if let cached = cachedCredentials, cachedStamp == stamp,
-           cached.origin != .keychain || keychainAllowed(),
            cached.expiresAt.map({ $0 > Date().addingTimeInterval(60) }) ?? true {
             return cached
         }
         cachedCredentials = nil
         cachedStamp = nil
-        let fresh = try Self.readCredentials(home: home, keychain: allowedKeychain)
+        let fresh = try Self.readCredentials(home: home)
         // `stamp` predates the read: a change made in between is seen as a
         // change on the next fetch rather than missed.
         cachedCredentials = fresh
@@ -277,10 +206,7 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
         do { credentials = try validCredentials(home: home, stamp: current) } catch {
             let message = error.localizedDescription
             // No sign-in left: its last readings aren't replayed either.
-            if message == Self.missingMessage {
-                setLastGoodOrigin(nil)
-                state.forget()
-            }
+            if message == Self.missingMessage { state.forget() }
             let retry = message == Self.missingMessage ? nil : Date().addingTimeInterval(900)
             return failSignIn(message, stamp: current, retryAfter: retry)
         }
@@ -303,12 +229,7 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
                     return failOther("Claude usage API returned an unexpected response")
                 }
                 clearFailure()
-                let reading = state.succeed(Self.map(decoded, credentials: credentials))
-                setLastGoodOrigin(credentials.origin)
-                // Keychain use went off while this request ran: keep nothing
-                // from it (the switch's own forget may have run before this).
-                if credentials.origin == .keychain && !keychainAllowed() { forgetKeychainSignIn() }
-                return reading
+                return state.succeed(Self.map(decoded, credentials: credentials))
             case 401:
                 clearCachedCredentials()
                 return failSignIn(Self.expiredMessage(credentials.origin), stamp: current,
@@ -343,10 +264,6 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
     private func failOther(_ message: String, retryAfter: Date? = nil) -> QuotaReading {
         clearFailure()
         return state.fail(message, provider: provider, retryAfter: retryAfter)
-    }
-
-    private func setLastGoodOrigin(_ origin: Origin?) {
-        lock.lock(); lastGoodOrigin = origin; lock.unlock()
     }
 
     private func clearFailure() {
