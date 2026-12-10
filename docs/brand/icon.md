@@ -12,12 +12,14 @@ Headroom's icon is an activity monitor: a cream screen showing a live pulse, on 
 | Screen and pulse | `#F4EADA` (cream) |
 | Screen opening | The tile green, cut out of the screen |
 
-The tile is a rounded square with corners at about 23% of its width. The screen fills most of the tile and has a thicker bezel along the bottom. One pulse line crosses the screen as a flat baseline: a tall spike up, a deep spike down, a smaller spike up, then flat again. All of its ends and joints are rounded.
+The tile is a rounded square on Tuck's grid (corner radius 196 of an 896 tile, about 22%). The screen fills most of the tile and has a thicker bezel along the bottom. One pulse line crosses the screen as a flat baseline: a tall spike up, a deep spike down, a smaller spike up, then flat again. All of its ends and joints are rounded.
 
 `headroom-icon-approved-128.png` is the approved tile, cut from the set's 128 px sheet. It's the reference that any full-size master must match.
 
 ## Building the app icon
 
-The app icon comes from `Resources/Headroom.png`: a 1024 × 1024 PNG with the tile at 824 × 824, centred, and transparent outside it. To change the icon, replace that file and run `./scripts/build-icon.sh` on a Mac to regenerate `Resources/Headroom.icns`. The menu bar shows the same image at 18 pt.
+`scripts/draw-icon.py` draws the tile from the shapes above. It writes the app icon to `Resources/Headroom.png`, plus `headroom-icon-512.png`, `headroom-icon-256.png` and the menu bar mark in this folder. Every master uses Tuck's macOS grid: an 896 px tile with a 196 px corner radius, centred in a 1024 px canvas and transparent outside it. Run `./scripts/build-icon.sh` on a Mac afterwards to regenerate `Resources/Headroom.icns`.
+
+`headroom-menu-template.png` (18 px) and `@2x` (36 px) are the black template version of the mark: the screen and pulse only, with the screen opening transparent. The app's menu bar still shows the full-colour icon at 18 pt.
 
 After an icon change, re-export the images that show the app (the screenshots, the tour GIFs, and `social-preview.png`) so they show the new icon.

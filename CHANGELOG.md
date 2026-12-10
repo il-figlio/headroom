@@ -21,6 +21,8 @@ download.
   different app named Headroom there.
 
 ### Changed
+- New app icon: an activity monitor, a cream screen with a live pulse on a
+  dark green tile, replacing the white gauge.
 - Limits reads Claude Code's sign-in from the login Keychain only after you
   press **Connect Claude Code…** in Settings → Limits, which replaces the
   default-on **Use Claude Code's Keychain sign-in** setting. macOS could show
