@@ -139,6 +139,8 @@ private struct GeneralSettings: View {
 private struct LimitsSettings: View {
     @ObservedObject var preferences = AppPreferences.shared
     @State private var detected: QuotaSources.Detected?
+    @State private var installs: [AgentInstalls.Found] = []
+    @State private var copied = false
 
     var body: some View {
         Form {
@@ -155,7 +157,7 @@ private struct LimitsSettings: View {
                     // Off means off: not even a check for which sign-ins exist.
                     Text("Turn on Limits to see which sign-ins Headroom found.").foregroundStyle(.secondary)
                 } else if let detected {
-                    if detected.names.isEmpty {
+                    if detected.names.isEmpty && unconnected(detected).isEmpty {
                         Text("No supported sign-ins found").foregroundStyle(.secondary)
                     } else {
                         ForEach(detected.names, id: \.self) { name in
@@ -166,13 +168,20 @@ private struct LimitsSettings: View {
                         Text("Claude Code's own sign-in isn't shown while Ante accounts are in use.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
+                    ForEach(unconnected(detected), id: \.self) { note in
+                        Label { Text(note).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "info.circle") }
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                 } else {
                     ProgressView().controlSize(.small)
                 }
             } header: {
                 Text("Sign-ins on this Mac")
             } footer: {
-                Caption("While Limits is on, Headroom finds these by checking which sign-in files exist. It never reads the login Keychain. While Limits is off, it doesn't look for sign-ins at all.")
+                Caption("While Limits is on, Headroom finds these by checking which sign-in files and agent tools exist, without opening or running them. It never reads the login Keychain. While Limits is off, it doesn't look for sign-ins at all.")
+            }
+            if preferences.limitsEnabled, let detected, !detected.claudeCodeHidden {
+                anteSection
             }
             Section {
                 Link("How Headroom handles your data", destination: AppBrand.privacyURL)
@@ -180,6 +189,51 @@ private struct LimitsSettings: View {
         }.formStyle(.grouped)
             // Re-detect when the switch changes what may be checked.
             .task(id: preferences.limitsEnabled) { await detect() }
+    }
+
+    private var anteInstalled: Bool { installs.contains { $0.tool == .ante && $0.command != nil } }
+
+    /// Ante signs in to Claude on its own and reports usage through
+    /// `ante usage`, so Headroom never needs the Keychain for it.
+    @ViewBuilder private var anteSection: some View {
+        Section {
+            if anteInstalled {
+                Text("Ante is installed. Run `ante` in Terminal, type /providers, and sign in to Anthropic Subscription. Headroom shows each account on its next check.")
+                    .font(.callout)
+            } else {
+                Text("Ante signs in to your Claude plan itself and reports its usage, so Headroom never reads the Keychain. It also shows separate rows for accounts such as Personal and Work.")
+                    .font(.callout)
+                HStack {
+                    Text(AgentInstalls.anteInstallCommand).font(.system(.callout, design: .monospaced))
+                        .textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button(copied ? "Copied" : "Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(AgentInstalls.anteInstallCommand, forType: .string)
+                        copied = true
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                Text("Paste it into Terminal, then run `ante`, type /providers, and sign in to Anthropic Subscription.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Link("About Ante", destination: AgentInstalls.anteURL)
+        } header: {
+            Text("Claude usage without the Keychain")
+        }
+    }
+
+    /// Agents found on this Mac whose usage isn't shown, with the next step.
+    private func unconnected(_ detected: QuotaSources.Detected) -> [String] {
+        let tools = Set(installs.map(\.tool))
+        var notes: [String] = []
+        if tools.contains(.claudeCode), !detected.names.contains(where: { $0.hasPrefix("Claude") }) {
+            notes.append("Claude Code is installed. Its sign-in is in the Keychain, which Headroom doesn't read, so use Ante below to show Claude usage.")
+        }
+        if tools.contains(.codex), !detected.names.contains("Codex") {
+            notes.append("Codex is installed but not signed in. Run `codex` once to show its plan usage.")
+        }
+        return notes
     }
 
     /// Looks for sign-ins only while Limits is on (screenshot mode, which
@@ -190,10 +244,11 @@ private struct LimitsSettings: View {
             detected = .init(names: ["Codex", "Claude (Ante: personal, work)"], claudeCodeHidden: true)
             return
         }
-        let found = await Task.detached(priority: .utility) { QuotaSources.detect() }.value
+        let (found, agents) = await Task.detached(priority: .utility) { (QuotaSources.detect(), AgentInstalls.detect()) }.value
         // Limits may have been turned off while the check ran.
         guard !Task.isCancelled, preferences.limitsEnabled else { return }
         detected = found
+        installs = agents
     }
 }
 

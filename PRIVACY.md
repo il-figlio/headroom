@@ -98,7 +98,7 @@ about them.
 On new installs, Limits is off until you turn it on. While it is off,
 Headroom reads no sign-ins, runs no command-line tools, and makes no usage
 requests. It doesn't look for sign-ins either: Settings doesn't check
-whether a sign-in file exists and doesn't list Ante
+whether a sign-in file or agent tool exists and doesn't list Ante
 account names. Turning Limits off forgets any token held in memory and
 deletes `quota-cache.json`. When Limits is on, Headroom shows your Codex
 and Claude plan usage by reusing sign-ins that are already on your Mac. It
@@ -127,6 +127,11 @@ Details:
   address in the table.
 - Headroom never reads the login Keychain, including Claude Code's
   `Claude Code-credentials` item, so it can't cause a Keychain prompt.
+- While Limits is on, Settings checks whether Claude Code, Codex, and Ante
+  are installed, by looking for their command-line tools in the usual
+  install places (such as `/opt/homebrew/bin` and `~/.local/bin`) and for
+  their folders (`~/.claude`, `~/.codex`, `~/.ante`). It checks only that
+  they exist; nothing is opened or run.
 - When a sign-in changes (for example, after Claude Code renews it or you
   sign in to a different account), Headroom notices from the file's
   modification time, without reading it to check.

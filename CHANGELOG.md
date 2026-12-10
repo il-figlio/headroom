@@ -10,6 +10,16 @@ download.
 
 ## [1.0.0]
 
+### Added
+- Settings → Limits notices Claude Code, Codex, and Ante even when they
+  aren't on the app's search path, by checking their usual install places
+  and data folders. When Claude Code is installed but its sign-in can't be
+  used, it explains why and offers Ante, with its install command ready to
+  copy.
+- Opened from Downloads or a disk image, Headroom offers to move itself into
+  Applications and reopen, so it can update itself. It never replaces a
+  different app named Headroom there.
+
 ### Changed
 - Limits no longer reads Claude Code's sign-in from the login Keychain, and
   the **Use Claude Code's Keychain sign-in** setting is gone. macOS could

@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             NSApp.terminate(nil); return
         }
         NSApp.setActivationPolicy(.accessory)
+        if !ScreenshotExport.active { MoveToApplications.offerIfNeeded() }
         // Settles first-launch state before anything this launch writes preferences.
         let preferences = AppPreferences.shared
         monitor = MemoryMonitor(historyMoveBlocked: historyMoveBlocked)
