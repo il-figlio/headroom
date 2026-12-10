@@ -51,8 +51,9 @@ Releases are signed with a Developer ID and notarized by Apple.
   **Quit** (apps can ask you to save) and a confirmed **Force Quit**.
   Nothing is ever quit automatically.
 - **Limits:** Codex and Claude plan usage only, read through the providers'
-  unofficial usage endpoints with sign-ins already on your Mac. Off until
-  you turn it on. Separate rows for named Claude accounts (such as Personal
+  unofficial usage endpoints with sign-in files already on your Mac. It
+  never reads the login Keychain, so it never shows a password prompt. Off
+  until you turn it on. Separate rows for named Claude accounts (such as Personal
   and Work) need the [Ante](https://ante.run) CLI.
 - **Agents:** running coding-agent sessions, their memory, and today's
   tokens and estimated spend. Off by default.
@@ -68,7 +69,9 @@ panel's **···** menu.
   <img src="docs/trends-v2.png" alt="Headroom's Trends window with memory and disk history, shown with demo data" width="49%">
 </p>
 
-Screenshots use the app's real views with invented demo data.
+Screenshots use the app's real views with invented demo data. A
+[13-second screen recording](docs/media/headroom-live.mp4) shows the real
+app on a fresh Mac: the welcome window, the menu bar panel, and Trends.
 
 For the details behind each reading, see [How Headroom works](docs/how-it-works.md).
 
