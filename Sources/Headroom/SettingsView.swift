@@ -141,6 +141,8 @@ private struct LimitsSettings: View {
     @State private var detected: QuotaSources.Detected?
     @State private var installs: [AgentInstalls.Found] = []
     @State private var copied = false
+    @State private var connecting = false
+    @State private var connectProblem: String?
 
     var body: some View {
         Form {
@@ -178,17 +180,65 @@ private struct LimitsSettings: View {
             } header: {
                 Text("Sign-ins on this Mac")
             } footer: {
-                Caption("While Limits is on, Headroom finds these by checking which sign-in files and agent tools exist, without opening or running them. It never reads the login Keychain. While Limits is off, it doesn't look for sign-ins at all.")
+                Caption("While Limits is on, Headroom finds these by checking which sign-in files and agent tools exist, without opening or running them. It reads the login Keychain only after you press Connect below. While Limits is off, it doesn't look for sign-ins at all.")
             }
             if preferences.limitsEnabled, let detected, !detected.claudeCodeHidden {
+                if showsConnect(detected) { connectSection }
                 anteSection
             }
             Section {
                 Link("How Headroom handles your data", destination: AppBrand.privacyURL)
             }
         }.formStyle(.grouped)
-            // Re-detect when the switch changes what may be checked.
-            .task(id: preferences.limitsEnabled) { await detect() }
+            // Re-detect when either switch changes what may be checked.
+            .task(id: [preferences.limitsEnabled, preferences.claudeCodeConnected]) { await detect() }
+    }
+
+    /// Claude Code keeps its sign-in in the Keychain. Offered when Claude Code
+    /// is installed without a sign-in file, or once connected (to disconnect).
+    private func showsConnect(_ detected: QuotaSources.Detected) -> Bool {
+        preferences.claudeCodeConnected
+            || installs.contains { $0.tool == .claudeCode } && !detected.names.contains { $0.contains("Claude Code — file") }
+    }
+
+    /// The only place Headroom asks macOS for Claude Code's Keychain sign-in.
+    /// Background checks never show a Keychain prompt: they read the item only
+    /// when macOS has already allowed Headroom, and otherwise ask to reconnect.
+    @ViewBuilder private var connectSection: some View {
+        Section {
+            // Connected is shown only once the read has given a token, not
+            // while macOS's sheet is still up.
+            if preferences.claudeCodeConnected && !connecting {
+                HStack {
+                    Label("Claude Code connected", systemImage: "checkmark.circle")
+                    Spacer()
+                    Button("Disconnect") { connectProblem = nil; preferences.disconnectClaudeCode() }
+                }
+            } else {
+                HStack {
+                    Text("Show Claude Code's plan usage").fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    if connecting { ProgressView().controlSize(.small) }
+                    Button("Connect Claude Code…") {
+                        connecting = true; connectProblem = nil
+                        Task { @MainActor in
+                            connectProblem = await preferences.connectClaudeCode()
+                            connecting = false
+                        }
+                    }.disabled(connecting)
+                }
+                Text("macOS will ask whether Headroom may use Claude Code's saved sign-in. Choose Always Allow so Headroom can keep checking in the background; with Allow, it asks you to connect again when Claude Code renews its sign-in.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let connectProblem {
+                Label { Text(connectProblem).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "exclamationmark.triangle") }
+                    .font(.callout).foregroundStyle(.orange)
+            }
+        } header: {
+            Text("Claude Code")
+        } footer: {
+            Caption("Headroom reads Claude Code's \"Claude Code-credentials\" Keychain item only after you press Connect, uses it only to ask Anthropic for your plan usage, and never shows, copies, refreshes or writes it.")
+        }
     }
 
     private var anteInstalled: Bool { installs.contains { $0.tool == .ante && $0.command != nil } }
@@ -228,7 +278,9 @@ private struct LimitsSettings: View {
         let tools = Set(installs.map(\.tool))
         var notes: [String] = []
         if tools.contains(.claudeCode), !detected.names.contains(where: { $0.hasPrefix("Claude") }) {
-            notes.append("Claude Code is installed. Its sign-in is in the Keychain, which Headroom doesn't read, so use Ante below to show Claude usage.")
+            if !preferences.claudeCodeConnected || connecting {
+                notes.append("Claude Code is installed. Its sign-in is in the Keychain: press Connect below, or use Ante to show Claude usage without the Keychain.")
+            }
         }
         if tools.contains(.codex), !detected.names.contains("Codex") {
             notes.append("Codex is installed but not signed in. Run `codex` once to show its plan usage.")

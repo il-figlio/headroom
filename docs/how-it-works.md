@@ -73,9 +73,13 @@ held in memory and deletes `quota-cache.json`.
   credits. An API-key-only sign-in has no plan limits to show.
 - **Claude** uses the first sign-in that has an unexpired token, in this
   order: Claude Code's `~/.claude/.credentials.json`, Ante's original
-  single-file sign-in `~/.ante/auth/credentials/oauth/anthropic.json`. It
-  never reads the login Keychain, so a Claude Code sign-in stored only
-  there (no credentials file) shows no Claude row. It asks `api.anthropic.com/api/oauth/usage` for the
+  single-file sign-in `~/.ante/auth/credentials/oauth/anthropic.json`, then
+  Claude Code's `Claude Code-credentials` login-Keychain item once you press
+  **Connect Claude Code…** in Settings → Limits. Connect is the only read
+  macOS may answer with its Allow / Always Allow sheet. Background polls
+  first check the item's access list (attributes only) and read the secret
+  only when this signed Headroom is already allowed; otherwise the row asks
+  you to connect again. It asks `api.anthropic.com/api/oauth/usage` for the
   5-hour window, the weekly window, and model-specific weekly windows (for
   example Sonnet or Opus) when Anthropic reports them.
 - **Sign-in changes.** Headroom notices a changed sign-in from the

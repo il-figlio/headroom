@@ -515,7 +515,8 @@ final class MemoryMonitor: ObservableObject {
     /// exist on disk — a machine with no agent CLIs signs in to nothing and
     /// calls nothing. Results merge over what's shown on main (a failed source
     /// keeps its last good windows) and the merged set is cached for instant
-    /// display after relaunch. With no sign-in left (signed out) the card, the cache file
+    /// display after relaunch. With no sign-in left (signed out, or Keychain
+    /// use turned off when that was the only one) the card, the cache file
     /// and what the sources remember are cleared, as when Limits goes off.
     private func pollQuotas(now: Date) {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -536,6 +537,7 @@ final class MemoryMonitor: ObservableObject {
         Task.detached { [weak self] in
             // A forget from switching Limits off must not run during this fetch.
             await QuotaSources.forgettingFinished()
+            let keychainForgets = QuotaSources.keychainForgetCount
             let fetched = await QuotaFetcher.fetchAll(home: home)
             // The sign-ins can go while the fetch runs; don't show or cache
             // a reading whose sign-in is gone, or anything when none is left.
@@ -544,11 +546,17 @@ final class MemoryMonitor: ObservableObject {
             let stillPresent = !remaining.isEmpty
             await MainActor.run { [weak self] in
                 guard let self else { return }
+                // Keychain use was turned off while this poll ran (the switch
+                // is handled on main, like this landing): its Claude Code
+                // reading may be a Keychain one. The poll that follows the
+                // switch shows what a file sign-in gives.
+                let readings = QuotaSources.keychainForgetCount == keychainForgets ? offered
+                    : offered.filter { $0.id != QuotaSources.claudeCodeReadingID }
                 // Limits was turned off while this poll ran: drop it.
                 var merged: [QuotaReading]?
                 if AppPreferences.shared.limitsEnabled {
                     if stillPresent {
-                        let fresh = QuotaMerge.merge(previous: self.quotas, fresh: offered)
+                        let fresh = QuotaMerge.merge(previous: self.quotas, fresh: readings)
                         self.quotas = fresh
                         merged = fresh
                     } else {
@@ -565,6 +573,17 @@ final class MemoryMonitor: ObservableObject {
                 self.quotaFetchFinished(merged, signInsGone: signInsGone)
             }
         }
+    }
+    /// Main thread. Keychain use was turned off and the Claude Code reading
+    /// on the card may have been fetched with the Keychain token: it leaves
+    /// the card and the cache file now. Otherwise a file sign-in that is
+    /// expired would keep those values on screen, dimmed, under its error.
+    /// Enqueued from main, so it keeps its place among the polls' saves.
+    func dropClaudeCodeReading() {
+        guard !isPreview else { return }
+        let id = QuotaSources.claudeCodeReadingID
+        quotas.removeAll { $0.id == id }
+        queue.async { [weak self] in self?.savedQuotaCaches.forEach { QuotaCache.drop([id], at: $0) } }
     }
     /// Main thread. Hosts resize to fit (or drop) the Limits card.
     private func setQuotaSourcesPresent(_ present: Bool) {
@@ -588,7 +607,7 @@ final class MemoryMonitor: ObservableObject {
         [Self.quotaCacheURL] + (historyMoveBlocked ? [HistoryStore.legacyQuotaCache()].compactMap { $0 } : [])
     }
     /// Queue-confined. After a Claude credential failure, a changed sign-in
-    /// file (modification dates only)
+    /// file or Keychain item (modification dates only, never the secret)
     /// replaces the stale error with "refreshing" and polls right away.
     private func checkClaudeSignIn(now: Date) {
         guard !quotaFetchInFlight else { return }

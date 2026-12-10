@@ -65,7 +65,8 @@ public protocol QuotaSource: Sendable {
     /// Credential file(s) this source needs; used to skip sources with no
     /// sign-in before any network attempt is made.
     var credentialPaths: [String] { get }
-    /// True when a sign-in exists. The default checks the credential files.
+    /// True when a sign-in exists. The default checks the credential files;
+    /// Claude also checks Claude Code's Keychain item (attributes only).
     func hasCredentials(home: URL) -> Bool
     /// Fetch a fresh reading. Implementations must return a reading even on
     /// failure (provider set, `error` describing what went wrong).
@@ -84,7 +85,8 @@ public extension QuotaSource {
 }
 
 /// All quota sources, in display order. A source only participates when its
-/// sign-in file exists — nothing is fetched for providers the user doesn't
+/// sign-in exists (a credential file, or Claude Code's Keychain item while
+/// Keychain use is on) — nothing is fetched for providers the user doesn't
 /// use. `shared` returns the same instances every call so per-source
 /// last-good and rate-limit state survive between polls.
 public enum QuotaSources {
@@ -100,7 +102,7 @@ public enum QuotaSources {
     }
 
     /// Named Ante accounts replace the Claude Code source (product decision);
-    /// it isn't even probed then.
+    /// it isn't even probed then, so the Keychain is left alone.
     static func select(home: URL, from candidates: [any QuotaSource],
                        ante: [AnteClaudeQuotaSource]? = nil) -> Selection {
         let ante = ante ?? AnteClaudeQuotaSource.sources(home: home)
@@ -118,7 +120,7 @@ public enum QuotaSources {
 
     /// What Settings lists under "Sign-ins on this Mac".
     public struct Detected: Equatable, Sendable {
-        /// e.g. ["Codex", "Claude (Claude Code — file)"] or ["Claude (Ante: personal, work)"].
+        /// e.g. ["Codex", "Claude (Claude Code — Keychain)"] or ["Claude (Ante: personal, work)"].
         public var names: [String]
         /// Named Ante accounts are in use, so Claude Code's own sign-in isn't shown.
         public var claudeCodeHidden: Bool
@@ -127,7 +129,8 @@ public enum QuotaSources {
         }
     }
 
-    /// Built from file existence and file names; no file is opened. Settings calls this only
+    /// Built from file existence, file names and Keychain item existence;
+    /// no file is opened and no secret is read. Settings calls this only
     /// while Limits is on.
     public static func detect(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Detected {
         detect(home: home, from: shared)
@@ -143,6 +146,7 @@ public enum QuotaSources {
                     let ways = origins.compactMap { origin -> String? in
                         switch origin {
                         case .claudeFile: return "file"
+                        case .keychain: return "Keychain"
                         case .anteFile: return nil
                         }
                     }
@@ -196,6 +200,58 @@ public enum QuotaSources {
     /// Returns once every forget started so far has finished.
     public static func forgettingFinished() async {
         await forgetting.wait()
+    }
+
+    /// The user pressed Connect for Claude Code's Keychain sign-in; see
+    /// `ClaudeQuotaSource.connectKeychain`. Runs off the main thread: macOS
+    /// may hold the read while its sheet is up.
+    public static func connectClaudeKeychain(home: URL = FileManager.default.homeDirectoryForCurrentUser)
+        -> ClaudeQuotaSource.KeychainConnection {
+        guard let claude = shared.lazy.compactMap({ $0 as? ClaudeQuotaSource }).first else {
+            return .failed("Claude usage isn't available in this build.")
+        }
+        return claude.connectKeychain(home: home)
+    }
+
+    /// Claude Code was disconnected in Settings: the Claude Code
+    /// source drops a Keychain token and the reading fetched with it now.
+    /// File sign-ins and other sources are untouched. Returns true when the
+    /// Claude Code reading being shown may have been fetched with the
+    /// Keychain token, so the caller takes it off the card and out of the
+    /// cache too (`claudeCodeReadingID`).
+    @discardableResult
+    public static func forgetKeychainSignIn() -> Bool {
+        forgetKeychainSignIn(in: shared) { keychainForgets.increment() }
+    }
+
+    /// The count moves only after every source has forgotten. A poll reads
+    /// it before fetching: if it reads the old value, its landing sees the
+    /// change and drops the reading; if it reads the new one, the sources
+    /// have nothing from the Keychain left to hand it. Counting first would
+    /// leave a gap in which a fetch still gets the Keychain reading replayed
+    /// and nothing filters it out.
+    static func forgetKeychainSignIn(in sources: [any QuotaSource], thenCount count: () -> Void) -> Bool {
+        var mayBeShown = false
+        for case let claude as ClaudeQuotaSource in sources where claude.forgetKeychainSignIn() { mayBeShown = true }
+        count()
+        return mayBeShown
+    }
+
+    /// The id of the reading from Claude Code's own sign-in (named Ante
+    /// accounts carry their account name).
+    public static let claudeCodeReadingID = AgentKind.claude.rawValue
+
+    private static let keychainForgets = Counter()
+    /// How many times Keychain use has been turned off. A poll compares the
+    /// value from before its fetch with the one at landing: if it moved, the
+    /// Claude Code reading it carries may be a Keychain one and is dropped.
+    public static var keychainForgetCount: Int { keychainForgets.value }
+
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+        func increment() { lock.lock(); count += 1; lock.unlock() }
     }
 
     /// Replaces the Claude Code reading's stale error while a retry runs.
@@ -297,7 +353,7 @@ public enum QuotaMerge {
 
 public extension QuotaMerge {
     /// The readings whose source still has a sign-in. A sign-in can go while
-    /// a poll runs (a file removed, an account signed out); its reading
+    /// a poll runs (Keychain use turned off, a file removed); its reading
     /// must not reach the card or the cache when the poll lands.
     static func keep(_ readings: [QuotaReading], stillOfferedBy sources: [any QuotaSource]) -> [QuotaReading] {
         let offered = Set(sources.map { source -> String in

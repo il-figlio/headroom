@@ -21,12 +21,16 @@ download.
   different app named Headroom there.
 
 ### Changed
-- Limits no longer reads Claude Code's sign-in from the login Keychain, and
-  the **Use Claude Code's Keychain sign-in** setting is gone. macOS could
-  show its “wants to use your confidential information” password sheet for
-  that read even though Headroom asked it not to. Claude usage now comes
-  only from `~/.claude/.credentials.json` or Ante's sign-ins; a Claude Code
-  sign-in kept only in the Keychain no longer shows a Claude row.
+- Limits reads Claude Code's sign-in from the login Keychain only after you
+  press **Connect Claude Code…** in Settings → Limits, which replaces the
+  default-on **Use Claude Code's Keychain sign-in** setting. macOS could show
+  its “wants to use your confidential information” password sheet for a
+  background read even though Headroom asked it not to. Now that sheet can
+  appear only for the read you start with Connect. Background checks read
+  the item only when macOS has already allowed Headroom (Always Allow, in a
+  signed build) and otherwise ask you to connect again. Nobody is connected
+  by the update; `~/.claude/.credentials.json` and Ante's sign-ins work
+  without connecting.
 - Agents parses common UTC timestamps faster on Apple Silicon running
   macOS 14 or later, without changing saved timestamps or token totals.
   Intel and macOS 13 use the previous parser.

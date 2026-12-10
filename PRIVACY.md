@@ -125,8 +125,13 @@ Details:
 - Both the Codex and the Claude requests identify themselves as `Headroom`.
 - Usage requests don't follow redirects, so a token is sent only to the
   address in the table.
-- Headroom never reads the login Keychain, including Claude Code's
-  `Claude Code-credentials` item, so it can't cause a Keychain prompt.
+- Headroom reads the login Keychain only for Claude Code's
+  `Claude Code-credentials` item, and only after you press
+  **Connect Claude Code…** in Settings → Limits. macOS then asks whether to
+  allow it. Afterwards, background checks first inspect the item's access
+  list without reading it, and read it only when macOS has already allowed
+  Headroom, so they can't cause a Keychain prompt. **Disconnect** stops
+  every Keychain read and drops the token from memory.
 - While Limits is on, Settings checks whether Claude Code, Codex, and Ante
   are installed, by looking for their command-line tools in the usual
   install places (such as `/opt/homebrew/bin` and `~/.local/bin`) and for
