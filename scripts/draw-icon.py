@@ -5,8 +5,9 @@
 # tile space. Masters use Tuck's macOS grid: an 896 px tile with a 196 px
 # corner radius, centred in a 1024 canvas, transparent outside it.
 # Needs Pillow (pip install pillow). Usage:
-#   python3 scripts/draw-icon.py                  Resources/Headroom.png plus the 512 and 256
-#                                                 masters and the menu bar mark in docs/brand/
+#   python3 scripts/draw-icon.py                  Resources/Headroom.png and the menu bar mark
+#                                                 (Resources/HeadroomMenu.png, @2x), plus the
+#                                                 512 and 256 masters in docs/brand/
 #   python3 scripts/draw-icon.py tile OUT.png N   full-bleed tile at N px, to compare with the reference
 # Then run scripts/build-icon.sh to regenerate Resources/Headroom.icns.
 import pathlib
@@ -63,4 +64,4 @@ if __name__ == "__main__":
         for size in (512, 256):
             master(size).save(root / f"docs/brand/headroom-icon-{size}.png")
         for size, suffix in ((18, ""), (36, "@2x")):
-            menu_mark(size).save(root / f"docs/brand/headroom-menu-template{suffix}.png")
+            menu_mark(size).save(root / f"Resources/HeadroomMenu{suffix}.png")

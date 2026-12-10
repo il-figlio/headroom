@@ -18,8 +18,8 @@ The tile is a rounded square on Tuck's grid (corner radius 196 of an 896 tile, a
 
 ## Building the app icon
 
-`scripts/draw-icon.py` draws the tile from the shapes above. It writes the app icon to `Resources/Headroom.png`, plus `headroom-icon-512.png`, `headroom-icon-256.png` and the menu bar mark in this folder. Every master uses Tuck's macOS grid: an 896 px tile with a 196 px corner radius, centred in a 1024 px canvas and transparent outside it. Run `./scripts/build-icon.sh` on a Mac afterwards to regenerate `Resources/Headroom.icns`.
+`scripts/draw-icon.py` draws the tile from the shapes above. It writes the app icon to `Resources/Headroom.png`, the menu bar mark to `Resources/HeadroomMenu.png` and `@2x`, and `headroom-icon-512.png` and `headroom-icon-256.png` to this folder. Every master uses Tuck's macOS grid: an 896 px tile with a 196 px corner radius, centred in a 1024 px canvas and transparent outside it. Run `./scripts/build-icon.sh` on a Mac afterwards to regenerate `Resources/Headroom.icns`.
 
-`headroom-menu-template.png` (18 px) and `@2x` (36 px) are the black template version of the mark: the screen and pulse only, with the screen opening transparent. The app's menu bar still shows the full-colour icon at 18 pt.
+The menu bar shows `HeadroomMenu.png` (18 px) and `@2x` (36 px): the mark alone in black, with the screen opening transparent. The app marks it as a template image, so macOS tints it to match light and dark menu bars, as it does for Tuck and Sort. The notch, the panel, About and Welcome keep the full-colour icon.
 
 After an icon change, re-export the images that show the app (the screenshots, the tour GIFs, and `social-preview.png`) so they show the new icon.

@@ -22,7 +22,8 @@ download.
 
 ### Changed
 - New app icon: an activity monitor, a cream screen with a live pulse on a
-  dark green tile, replacing the white gauge.
+  dark green tile, replacing the white gauge. The menu bar shows the same
+  mark in one colour that follows the menu bar's light or dark appearance.
 - Limits reads Claude Code's sign-in from the login Keychain only after you
   press **Connect Claude Code…** in Settings → Limits, which replaces the
   default-on **Use Claude Code's Keychain sign-in** setting. macOS could show
