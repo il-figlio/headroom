@@ -105,11 +105,9 @@ held in memory and deletes `quota-cache.json`.
 - **Polite polling.** About every 15 minutes and when you open the panel.
   `Retry-After` and HTTP 429 responses back a source off. Usage requests
   don't follow redirects. A failed refresh keeps the last good reading,
-  marked **Stale** with the last update time in its details. The meter and
-  percentage show how much is left, alongside the reset countdown. Hover
-  for the exact reset time. After the reset, the row shows “Reset — updating”
-  until a fresh reading arrives. Each account shows its most constrained
-  window first; expand it for the rest.
+  dimmed and labeled with when it was fetched. A window whose reset time
+  has passed shows "Reset — updating". Collapsed, each account shows its
+  most constrained window; expand it for the rest.
 - **Unexpected responses.** If a Codex response contains a field Headroom
   doesn't expect, only that field or window is dropped and the rest is
   shown. A response that can't be decoded at all is reported as an

@@ -11,8 +11,6 @@ download.
 ## [1.0.0]
 
 ### Changed
-- The Limits card now shows “% left” instead of “% used”, with a countdown
-  to each reset. A Stale label marks older readings.
 - Agents parses common UTC timestamps faster on Apple Silicon running
   macOS 14 or later, without changing saved timestamps or token totals.
   Intel and macOS 13 use the previous parser.

@@ -29,9 +29,9 @@ enum PanelMetrics {
     private static let tilesRow: CGFloat = 140
     /// Header, up to three live-session rows, compact burn chart.
     private static let agentsCard: CGFloat = 190
-    /// Three collapsed accounts with a headline and meter each; expanding an
+    /// Three collapsed accounts (one row each) with padding; expanding an
     /// account scrolls inside the cards region.
-    private static let quotaCard: CGFloat = 222
+    private static let quotaCard: CGFloat = 196
     private static let appsHeader: CGFloat = 80
     private static let footer: CGFloat = 46
     private static let listFloor: CGFloat = 220
