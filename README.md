@@ -62,11 +62,10 @@ Releases are signed with a Developer ID and notarized by Apple.
   recommendations, and a list of the largest folders that is measured only
   when you press its scan button.
 
-Hover over any row, meter, or tile for details. Hide or show cards from the
-panel's **···** menu.
+Hide or show cards from the panel's **···** menu.
 
 <p align="center">
-  <img src="docs/panel-tour.gif" alt="Animated tour of Headroom's panel: the overview, expanded plan limits, coding agents, and hover details, shown with demo data" width="44%">
+  <img src="docs/panel-tour.gif" alt="Animated tour of Headroom's panel: the overview, expanded plan limits, and coding agents, shown with demo data" width="44%">
   <img src="docs/trends-v2.png" alt="Headroom's Trends window with memory and disk history, shown with demo data" width="49%">
 </p>
 

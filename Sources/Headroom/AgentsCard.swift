@@ -99,7 +99,6 @@ struct AgentsCard: View {
             if !agents.roots.isEmpty {
                 Text(summary).font(.system(size: 11, weight: .medium)).monospacedDigit().lineLimit(1)
                     .foregroundStyle(running.isEmpty ? .secondary : .primary)
-                    .hoverDetail("Today", todayLines)
             }
             Spacer(minLength: 4)
             Button { monitor.showHistory?() } label: {
@@ -164,19 +163,6 @@ struct AgentsCard: View {
         if let lastActivity { parts.append("last active " + AgentTime.ago(lastActivity, now: now)) }
         return parts.joined(separator: " · ")
     }
-
-    private var todayLines: [String] {
-        var lines = ["\(agents.todayTokens.formatted()) tokens across \(agents.byKindToday.values.reduce(0, +)) sessions"]
-        if let cost = agents.todayCostUSD {
-            lines.append("~\(TokenFormat.usd(cost)) estimated from per-model list prices; providers may bill differently.")
-        } else {
-            lines.append("Today's models can't be priced, so no dollar estimate is shown.")
-        }
-        if agents.unpricedTokensToday > 0 { lines.append("At least \(TokenFormat.compact(agents.unpricedTokensToday)) tokens have no known price and aren't in the estimate.") }
-        if let footprintText { lines.append("\(footprintText) live memory across running sessions' process trees") }
-        if !agents.processListAvailable { lines.append("The process list couldn't be read, so running sessions and their memory are unknown.") }
-        return lines
-    }
 }
 
 enum AgentTime {
@@ -205,35 +191,6 @@ struct AgentSessionRow: View {
         let name = URL(fileURLWithPath: session.projectDir).lastPathComponent
         return name.isEmpty || session.projectDir.isEmpty ? String(session.sessionId.prefix(8)) : name
     }
-    private var healthNote: String {
-        switch session.health {
-        case .live: return "Live" + (session.pid.map { " · pid \($0)" } ?? "")
-        case .stuck: return "Stuck: process alive, transcript quiet" + (session.pid.map { " · pid \($0)" } ?? "")
-        case .zombie: return "Zombie: transcript grew with no matching process"
-        case .ended: return "Ended"
-        }
-    }
-    var detailLines: [String] {
-        var lines = [healthNote]
-        lines.append(session.footprint.map { "Memory \(MemoryFormat.string($0)) (process tree, live)" } ?? "Memory not measured yet")
-        lines.append("\(session.tokens.total.formatted()) tokens · " + (session.costUSD.map { "~" + TokenFormat.usd($0) } ?? "unpriced"))
-        if !session.models.isEmpty { lines.append("Models: " + session.models.sorted().joined(separator: ", ")) }
-        if session.toolTotal > 0 {
-            lines.append("Top tools: " + session.tools.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
-                .prefix(4).map { "\($0.key) \($0.value)" }.joined(separator: " · "))
-        }
-        var times: [String] = []
-        if let start = session.startedAt { times.append("started " + start.formatted(date: .omitted, time: .shortened)) }
-        if let last = session.lastEventAt {
-            let ago = AgentTime.ago(last, now: now)
-            times.append("last activity " + (ago == "now" ? "just now" : ago + " ago"))
-        }
-        let joined = times.joined(separator: " · ")
-        if !joined.isEmpty { lines.append(joined.prefix(1).uppercased() + joined.dropFirst()) }
-        if !session.projectDir.isEmpty { lines.append(session.projectDir) }
-        return lines
-    }
-
     var body: some View {
         HStack(spacing: 7) {
             Circle().fill(Color(nsColor: session.kind.color)).frame(width: 7, height: 7)
@@ -268,7 +225,7 @@ struct AgentSessionRow: View {
         .padding(.horizontal, 6).frame(height: 24)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hover ? 0.06 : 0)))
         .contentShape(Rectangle())
-        .hoverDetail("\(project) — \(session.kind.title)", detailLines, hovering: $hover)
+        .trackHover($hover)
         .contextMenu {
             Button("Reveal Project Folder") { monitor.reveal(session.projectDir) }
             Button("Copy Project Path") { monitor.copyPath(session.projectDir) }
@@ -282,7 +239,7 @@ struct AgentSessionRow: View {
 }
 
 /// Twelve hourly token bars, oldest at the left, stacked by agent kind.
-/// Secondary to the session rows, so it stays short; each bar is hoverable.
+/// Secondary to the session rows, so it stays short.
 private struct BurnChart: View {
     let burn: [HourBurn]
     let kinds: [AgentKind]
@@ -334,7 +291,7 @@ struct BurnColumn: View {
         .frame(width: 18, height: BurnChart.height, alignment: .bottom)
         .background(RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(hover ? 0.07 : 0)))
         .contentShape(Rectangle())
-        .hoverDetail(title, lines, hovering: $hover)
+        .trackHover($hover)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(lines.joined(separator: ", "))

@@ -22,8 +22,7 @@ enum ScreenshotExport {
     }
 
     /// Review-only renders (not part of docs): the bare panels, expanded
-    /// Limits, light mode, the opt-in Agents card, and the hover bubbles at
-    /// their natural size.
+    /// Limits, light mode and the opt-in Agents card.
     private static func renderVariants(monitor: MemoryMonitor, directory: URL) throws {
         try render(NotchView(monitor: monitor, gap: 180, topHeight: 32, expanded: true, open: {}, close: {}),
                    size: NSSize(width: 400, height: PanelMetrics.size().height + 32),
@@ -63,50 +62,6 @@ enum ScreenshotExport {
 
         try renderWindows(monitor: monitor, directory: directory)
 
-        let now = Date()
-        var bubbles: [(String?, [String])] = []
-        for reading in monitor.quotas {
-            for window in reading.windows.prefix(2) {
-                let row = QuotaWindowRow(window: window, reading: reading, now: now,
-                                         stale: QuotaDisplay.isStale(reading, now: now), color: .accentColor)
-                bubbles.append(("\(QuotaDisplay.accountName(reading)) · \(QuotaDisplay.longLabel(window.label))", row.detailLines))
-            }
-        }
-        let panel = PanelView(monitor: monitor, close: {})
-        bubbles.append(("Memory · \(monitor.memory.pressure.title) pressure", panel.memoryDetail))
-        bubbles.append(("Disk · \(MemoryFormat.string(monitor.disk.free)) free", panel.diskDetail))
-        for session in monitor.agents.sessions.prefix(2) {
-            let row = AgentSessionRow(session: session, now: now, monitor: monitor)
-            bubbles.append(("\(row.project) — \(session.kind.title)", row.detailLines))
-        }
-        if let bucket = monitor.agentBurn.last(where: { $0.tokens.count > 1 }) {
-            let column = BurnColumn(bucket: bucket, kinds: [.claude, .codex], maxTokens: 1)
-            bubbles.append((column.title, column.lines))
-        }
-        for scheme in [ColorScheme.dark, .light] {
-            // Each bubble at the size the live HoverBubble would measure, so
-            // clipping here means clipping on screen.
-            let measured = bubbles.map { bubble -> NSSize in
-                HoverBubble.measure(HoverBubbleChrome(content: HoverDetailText(title: bubble.0, lines: bubble.1))
-                    .environment(\.colorScheme, scheme))
-            }
-            let half = (bubbles.count + 1) / 2
-            let column = { (range: Range<Int>) in
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(range), id: \.self) { index in
-                        HoverBubbleChrome(content: HoverDetailText(title: bubbles[index].0, lines: bubbles[index].1))
-                            .frame(width: measured[index].width, height: measured[index].height, alignment: .topLeading)
-                    }
-                }
-            }
-            let height = { (range: Range<Int>) in range.map { measured[$0].height }.reduce(0, +) + CGFloat(max(0, range.count - 1)) * 10 }
-            let sheet = HStack(alignment: .top, spacing: 12) { column(0..<half); column(half..<bubbles.count) }
-                .padding(12).environment(\.colorScheme, scheme)
-            let size = NSSize(width: HoverBubble.maxWidth * 2 + 36,
-                              height: max(height(0..<half), height(half..<bubbles.count)) + 24)
-            try render(sheet, size: size, scheme: scheme, title: "Hover details",
-                       to: directory.appendingPathComponent("hover-details-\(scheme == .dark ? "dark" : "light").png"))
-        }
     }
 
     /// Welcome, Settings tabs and About at their window content size.

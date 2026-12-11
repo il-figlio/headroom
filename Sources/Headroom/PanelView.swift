@@ -226,16 +226,7 @@ struct PanelView: View {
         }.padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(isNotch ? 0.055 + (memoryHover ? 0.03 : 0) : 0.035 + (memoryHover ? 0.025 : 0))))
-            .hoverDetail("Memory · \(monitor.memory.pressure.title) pressure", memoryDetail, hovering: $memoryHover)
-    }
-
-    var memoryDetail: [String] {
-        let memory = monitor.memory
-        guard memory.valid else { return ["Memory reading unavailable."] }
-        return ["Used \(MemoryFormat.string(memory.used)) of \(MemoryFormat.string(memory.total))",
-                "Compressed \(MemoryFormat.string(memory.compressed)) · Swap \(MemoryFormat.string(memory.swap))",
-                "Pressure comes from the kernel's pressure state, not the used percentage.",
-                "Bar's shaded end: near physical limits. Sparkline: last 24 h."]
+            .trackHover($memoryHover)
     }
 
     /// Half-width disk tile, mirror of the memory tile.
@@ -261,19 +252,7 @@ struct PanelView: View {
         }.padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(isNotch ? 0.055 + (diskHover ? 0.03 : 0) : 0.035 + (diskHover ? 0.025 : 0))))
-            .hoverDetail("Disk · \(MemoryFormat.string(monitor.disk.free)) free", diskDetail, hovering: $diskHover)
-    }
-
-    var diskDetail: [String] {
-        let disk = monitor.disk
-        var lines = ["Free \(MemoryFormat.string(disk.free)) of \(MemoryFormat.string(disk.total)) total",
-                     disk.purgeable > 0 ? "Purgeable \(MemoryFormat.string(disk.purgeable)) — macOS can reclaim it when needed" : "No purgeable space reported",
-                     "\(Int(disk.usedFraction * 100))% used"]
-        if let rate = monitor.trends.diskRateGBPerDay, rate > 0.1 {
-            lines.append("Filling about \(MemoryFormat.perDay(gb: rate))" + (monitor.trends.daysUntilFull.map { ", full in ~\(Int($0)) days" } ?? ""))
-        }
-        lines.append("Shaded zone: 90% full (low); tick: 95% (critical).")
-        return lines
+            .trackHover($diskHover)
     }
 
     /// Compact disk footnote: fill rate when known, else purgeable.

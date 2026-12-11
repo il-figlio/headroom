@@ -21,6 +21,9 @@ download.
   different app named Headroom there.
 
 ### Changed
+- The panel no longer shows detail bubbles on hover. Hovering only
+  highlights a row; the numbers that matter are on the card itself, and
+  Trends & advice has the full breakdown.
 - New app icon: an activity monitor, a cream screen with a live pulse on a
   dark green tile, replacing the white gauge. The menu bar shows the same
   mark in one colour that follows the menu bar's light or dark appearance.

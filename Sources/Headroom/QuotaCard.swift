@@ -152,9 +152,6 @@ private struct QuotaAccountBlock: View {
             Text(QuotaDisplay.asOf(reading.fetchedAt)).font(.system(size: 9)).foregroundStyle(.secondary).monospacedDigit()
         }
         .fixedSize()
-        .hoverDetail(reading.error == nil ? "Reading is out of date" : "Couldn't refresh \(name)",
-                     [reading.error, "Showing the last reading, from \(reading.fetchedAt.formatted(date: .abbreviated, time: .shortened)).",
-                      "Headroom checks every \(Int(QuotaPolicy.interval / 60)) minutes."].compactMap { $0 })
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name) limits are out of date. \(QuotaDisplay.updated(reading.fetchedAt))")
         .accessibilityHint(reading.error ?? "")
@@ -178,8 +175,7 @@ private struct QuotaAccountBlock: View {
 }
 
 /// One window: label · MeterBar (fill = used, attention zone at 90%) ·
-/// "61% used · resets 3:30 PM". Remaining share lives in the hover detail
-/// and the VoiceOver value.
+/// "61% used · resets 3:30 PM". Remaining share lives in the VoiceOver value.
 struct QuotaWindowRow: View {
     let window: QuotaWindow
     let reading: QuotaReading
@@ -199,20 +195,6 @@ struct QuotaWindowRow: View {
         return "\(used)% used, \(100 - used)% left" + (window.resetsAt.map { ", resets " + QuotaDisplay.shortReset($0, now: now) } ?? "")
             + (stale ? ", out of date" : "")
     }
-    var detailLines: [String] {
-        var lines: [String] = []
-        if passed {
-            lines.append("Window reset \(window.resetsAt.map { QuotaDisplay.fullReset($0, now: now) } ?? ""); waiting for the next reading.")
-        } else {
-            lines.append("\(used)% used · \(100 - used)% left")
-            if let resetsAt = window.resetsAt { lines.append("Resets " + QuotaDisplay.fullReset(resetsAt, now: now)) }
-        }
-        if let detail = window.detail { lines.append(detail) }
-        lines.append(QuotaDisplay.updated(reading.fetchedAt))
-        if let error = reading.error { lines.append("⚠︎ " + error) }
-        return lines
-    }
-
     var body: some View {
         HStack(spacing: 8) {
             Text(window.label).font(.system(size: 9)).foregroundStyle(.secondary)
@@ -233,6 +215,6 @@ struct QuotaWindowRow: View {
         .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(hover ? 0.06 : 0))
             .padding(.horizontal, -5))
         .contentShape(Rectangle())
-        .hoverDetail("\(QuotaDisplay.accountName(reading)) · \(QuotaDisplay.longLabel(window.label))", detailLines, hovering: $hover)
+        .trackHover($hover)
     }
 }

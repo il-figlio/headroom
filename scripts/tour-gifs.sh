@@ -39,5 +39,5 @@ gif() {
   echo "Wrote $out (${w}x${h}, $(( $(stat -f%z "$out") / 1024 )) KB)"
 }
 
-gif docs/panel-tour.gif 3 menubar-panel-v1 menubar-panel-limits-expanded menubar-panel-agents hover-details-dark
+gif docs/panel-tour.gif 3 menubar-panel-v1 menubar-panel-limits-expanded menubar-panel-agents
 gif docs/settings-tour.gif 2.5 settings-general-dark settings-limits-on-dark settings-history-dark

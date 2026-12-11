@@ -89,7 +89,7 @@ dist/Headroom.app/Contents/MacOS/Headroom --show-trends   # open the Trends wind
 `./scripts/screenshots.sh` rebuilds the app (signed ad hoc, so no keychain
 is involved) and regenerates the README screenshots from the real views with
 demo data. Add `--screenshot-variants` for review-only renders of the bare
-panels, light mode, settings, and hover details.
+panels, light mode, and settings.
 
 ## Invariants
 

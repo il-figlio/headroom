@@ -44,7 +44,7 @@ private struct FavoriteButton: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(hover ? 0.08 : 0)))
         }
         .buttonStyle(.plain)
-        .hoverDetail(app.name, [store.isRunning(app) ? "Running · click to bring forward" : "Click to open"], hovering: $hover)
+        .trackHover($hover)
         .accessibilityLabel("Open \(app.name)")
         .contextMenu {
             Button("Remove from Dock") {
