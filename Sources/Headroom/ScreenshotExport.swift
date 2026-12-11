@@ -44,6 +44,12 @@ enum ScreenshotExport {
                    title: "Menu bar panel · Agents on", to: directory.appendingPathComponent("menubar-panel-agents.png"))
         try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(), scheme: .light,
                    title: "Menu bar panel · Agents on · Light", to: directory.appendingPathComponent("menubar-panel-agents-light.png"))
+        Palette.colorBlind = true
+        try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(),
+                   title: "Menu bar panel · Agents on · Colour-blind", to: directory.appendingPathComponent("menubar-panel-agents-colorblind.png"))
+        try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(), scheme: .light,
+                   title: "Menu bar panel · Agents on · Colour-blind · Light", to: directory.appendingPathComponent("menubar-panel-agents-colorblind-light.png"))
+        Palette.colorBlind = false
         // Smaller screen: the panel stops at the default cap and the cards scroll.
         PanelWidgets.shared.setScreenLimit(760)
         try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(),

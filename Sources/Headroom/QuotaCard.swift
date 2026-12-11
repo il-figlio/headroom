@@ -94,7 +94,9 @@ private struct QuotaAccountBlock: View {
     @State private var toggled = false
 
     private var expanded: Bool { expandedByDefault != toggled }
-    private var color: Color { Color(nsColor: reading.provider.color) }
+    /// Plan usage isn't tied to a session or chart bar, so it never takes the
+    /// provider's colour: the meter is neutral until it needs attention.
+    private var color: Color { Color(nsColor: Palette.neutralMeter) }
     private var name: String { QuotaDisplay.accountName(reading) }
     private var stale: Bool { QuotaDisplay.isStale(reading, now: now) }
     private var visibleWindows: [QuotaWindow] {
@@ -131,7 +133,7 @@ private struct QuotaAccountBlock: View {
             }
             if let plan = reading.plan {
                 separator
-                Text(plan).font(.system(size: 9, weight: .medium)).foregroundStyle(color).lineLimit(1)
+                Text(plan).font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 6)
             if stale { staleBadge }
@@ -147,7 +149,7 @@ private struct QuotaAccountBlock: View {
         HStack(spacing: 3) {
             if reading.error != nil {
                 Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9))
-                    .foregroundStyle(Color(nsColor: .systemOrange))
+                    .foregroundStyle(Color(nsColor: Palette.attention))
             }
             Text(QuotaDisplay.asOf(reading.fetchedAt)).font(.system(size: 9)).foregroundStyle(.secondary).monospacedDigit()
         }
@@ -200,7 +202,8 @@ struct QuotaWindowRow: View {
             Text(window.label).font(.system(size: 9)).foregroundStyle(.secondary)
                 .frame(width: 44, alignment: .leading).lineLimit(1).accessibilityHidden(true)
             MeterBar(fraction: passed ? 0 : window.usedFraction,
-                     color: window.usedFraction >= 0.98 && !passed ? Color(nsColor: .systemRed) : color,
+                     color: passed ? color : window.usedFraction >= 0.98 ? Color(nsColor: Palette.critical)
+                         : window.usedFraction >= 0.9 ? Color(nsColor: Palette.attention) : color,
                      attention: 0.9,
                      accessibilityLabel: "\(QuotaDisplay.accountName(reading)), \(QuotaDisplay.longLabel(window.label))",
                      accessibilityValue: spokenValue)

@@ -19,19 +19,10 @@ enum TokenFormat {
     }
 }
 
-/// Bar colors for the hourly burn chart. Agent families that match nothing
+/// Session dots and burn-chart bars. Agent families that match nothing
 /// specific fall back to gray so the legend stays quiet.
 extension AgentKind {
-    var color: NSColor {
-        switch self {
-        case .claude: return .systemPurple
-        case .codex: return .systemBlue
-        case .openclaw: return .systemTeal
-        case .devin: return .systemGreen
-        case .gemini: return .systemIndigo
-        default: return .systemGray
-        }
-    }
+    var color: NSColor { Palette.provider(self) }
 }
 
 /// AGENTS card, capacity first: one row per session that's running (or

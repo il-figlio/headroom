@@ -191,6 +191,8 @@ struct PanelView: View {
             }.padding(.horizontal, 20).padding(.vertical, 13)
         }
         .frame(width: PanelMetrics.width, height: PanelMetrics.size().height, alignment: .top)
+        // Rebuilds the cards so every colour follows the palette switch.
+        .id(preferences.colorBlindColors)
         .background(isNotch ? Color(red: 0.045, green: 0.045, blue: 0.05) : Color(nsColor: .windowBackgroundColor))
         .preferredColorScheme(isNotch ? .dark : nil)
         .onExitCommand(perform: close)
@@ -312,7 +314,7 @@ struct AppRow: View {
             GeometryReader { geo in
                 let fraction = maxBytes > 0 ? min(1, Double(row.bytes ?? 0) / Double(maxBytes)) : 0
                 let track = max(0, geo.size.width - 58)
-                Capsule().fill(Color.accentColor.opacity(0.45))
+                Capsule().fill(Color(nsColor: Palette.neutralMeter).opacity(0.45))
                     .frame(width: max(2, track * fraction), height: 2)
                     .offset(x: 48, y: geo.size.height - 5)
             }.accessibilityHidden(true)

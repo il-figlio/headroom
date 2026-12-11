@@ -37,7 +37,7 @@ private struct FavoriteButton: View {
             .frame(width: 28, height: 28)
             .overlay(alignment: .bottomTrailing) {
                 if store.isRunning(app) {
-                    Circle().fill(Color(nsColor: .systemGreen)).frame(width: 5, height: 5).offset(x: 2, y: 2)
+                    Circle().fill(Color(nsColor: Palette.good)).frame(width: 5, height: 5).offset(x: 2, y: 2)
                 }
             }
             .padding(3)

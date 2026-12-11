@@ -19,8 +19,13 @@ download.
 - Opened from Downloads or a disk image, Headroom offers to move itself into
   Applications and reopen, so it can update itself. It never replaces a
   different app named Headroom there.
+- Settings → General → Colour-blind colours switches status and agent
+  colours to the Okabe–Ito palette. Off by default.
 
 ### Changed
+- Each colour plays one role. Green, orange and red only say how a reading
+  is doing; each agent tool has its own hue that is never one of those; and
+  plan-usage and app-memory bars stay grey until they need attention.
 - The panel no longer shows detail bubbles on hover. Hovering only
   highlights a row; the numbers that matter are on the card itself, and
   Trends & advice has the full breakdown.

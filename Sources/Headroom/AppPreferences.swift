@@ -14,17 +14,22 @@ final class AppPreferences: ObservableObject {
     /// Claude Code's Keychain sign-in was connected with Settings' Connect
     /// button; off until then. Only has an effect while Limits is on.
     @Published private(set) var claudeCodeConnected: Bool
+    /// Okabe–Ito colours for status and providers (see Palette); off by default.
+    @Published private(set) var colorBlindColors: Bool
     /// Settled at launch; the welcome window shows at most once per install.
     let showWelcome: Bool
     var changed: (() -> Void)?
     /// Claude Code was disconnected and the Claude Code reading being shown
     /// may have been fetched with the Keychain token. Called before `changed`.
     var claudeCodeReadingForgotten: (() -> Void)?
+    /// The palette switched; redraw what isn't SwiftUI (the menu bar title).
+    var colorsChanged: (() -> Void)?
+    static let colorBlindKey = "colorBlindColors"
 
     private init() {
         // Screenshot mode never reads or writes preferences, or the Keychain.
         if ScreenshotExport.active {
-            limitsEnabled = true; claudeCodeConnected = false; showWelcome = false
+            limitsEnabled = true; claudeCodeConnected = false; showWelcome = false; colorBlindColors = false
             QuotaSettings.useClaudeKeychain = false
             return
         }
@@ -35,6 +40,8 @@ final class AppPreferences: ObservableObject {
         limitsEnabled = state.limitsEnabled
         claudeCodeConnected = defaults.bool(forKey: QuotaSettings.claudeKeychainKey)
         showWelcome = state.showWelcome
+        colorBlindColors = defaults.bool(forKey: Self.colorBlindKey)
+        Palette.colorBlind = colorBlindColors
         syncQuotaSettings()
     }
 
@@ -90,6 +97,14 @@ final class AppPreferences: ObservableObject {
         changed?()
     }
 
+    func setColorBlindColors(_ enabled: Bool) {
+        guard enabled != colorBlindColors else { return }
+        Palette.colorBlind = enabled
+        colorBlindColors = enabled
+        if !ScreenshotExport.active { UserDefaults.standard.set(enabled, forKey: Self.colorBlindKey) }
+        colorsChanged?()
+    }
+
     func welcomePresented() {
         guard !ScreenshotExport.active else { return }
         Onboarding.welcomeShown(UserDefaults.standard)
@@ -97,5 +112,9 @@ final class AppPreferences: ObservableObject {
 
     var limitsBinding: Binding<Bool> {
         Binding(get: { self.limitsEnabled }, set: { self.setLimitsEnabled($0) })
+    }
+
+    var colorBlindBinding: Binding<Bool> {
+        Binding(get: { self.colorBlindColors }, set: { self.setColorBlindColors($0) })
     }
 }

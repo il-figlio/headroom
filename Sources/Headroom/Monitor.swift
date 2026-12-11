@@ -7,9 +7,9 @@ import ServiceManagement
 extension Pressure {
     var color: NSColor {
         switch self {
-        case .normal: return .systemGreen
-        case .warning: return .systemOrange
-        case .critical: return .systemRed
+        case .normal: return Palette.good
+        case .warning: return Palette.attention
+        case .critical: return Palette.critical
         case .unknown: return .secondaryLabelColor
         }
     }
@@ -18,9 +18,9 @@ extension Pressure {
 extension DiskUrgency {
     var color: NSColor {
         switch self {
-        case .ample: return .systemGreen
-        case .low: return .systemOrange
-        case .critical: return .systemRed
+        case .ample: return Palette.good
+        case .low: return Palette.attention
+        case .critical: return Palette.critical
         }
     }
 }

@@ -126,6 +126,12 @@ private struct GeneralSettings: View {
                 }.disabled(!preferences.limitsEnabled)
             } header: { Text("Panel cards") }
             Section {
+                Toggle(isOn: preferences.colorBlindBinding) {
+                    Text("Colour-blind colours")
+                    Text("Okabe–Ito colours, which stay distinct with every common type of colour blindness.")
+                }
+            }
+            Section {
                 HStack {
                     Text("Headroom \(AppBrand.fullVersion)").foregroundStyle(.secondary)
                     Spacer()

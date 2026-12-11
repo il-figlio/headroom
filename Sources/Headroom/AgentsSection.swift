@@ -5,9 +5,9 @@ import HeadroomCore
 extension SessionHealth {
     var color: NSColor {
         switch self {
-        case .live: return .systemGreen
-        case .stuck: return .systemOrange
-        case .zombie: return .systemRed
+        case .live: return Palette.good
+        case .stuck: return Palette.attention
+        case .zombie: return Palette.critical
         case .ended: return .systemGray
         }
     }
