@@ -12,12 +12,12 @@ final class UtilityWindow: NSWindow {
     }
 }
 
-/// One instance each of Settings, Welcome and About. Headroom is an
+/// The welcome window. Headroom is an
 /// LSUIElement app, so opening one activates Headroom explicitly, and
 /// closing the last one hands focus back to the app the user came from
 /// instead of leaving an active app with no windows.
 final class UtilityWindows: NSObject, NSWindowDelegate {
-    enum Kind { case settings, welcome, about }
+    enum Kind { case welcome }
 
     private var windows: [Kind: NSWindow] = [:]
     /// The last other app to be frontmost — also covers arriving from the

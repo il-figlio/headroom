@@ -8,9 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let popover = NSPopover()
     private var notch: NotchController?
     private var fallback: NotchPanel?
-    private var historyWindow: NSWindow?
     private let windows = UtilityWindows()
-    private let settingsRouter = SettingsRouter()
     private var eventMonitors: [Any] = []
     /// This launch couldn't finish moving history out of the legacy folder.
     private let historyMoveBlocked: Bool
@@ -55,9 +53,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.closePanel()
             self?.monitor.updater.check()
         }
-        monitor.showHistory = { [weak self] in self?.showHistory() }
-        monitor.showSettings = { [weak self] tab in self?.showSettings(tab) }
-        monitor.showAbout = { [weak self] in self?.showAbout() }
         installMainMenu()
         NotificationCenter.default.addObserver(self, selector: #selector(place), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         if let global = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
@@ -66,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }) { eventMonitors.append(global) }
         if let local = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown], handler: { [weak self] event in
             guard let self, !self.monitor.alertVisible, !self.monitor.menuTracking else { return event }
-            // Esc in Settings, Welcome, About or Trends closes that window instead.
+            // Esc in Welcome closes that window instead.
             if event.type == .keyDown && event.keyCode == 53 && !(event.window is UtilityWindow) { self.closePanel(); return nil }
             if event.type != .keyDown, event.window !== self.popover.contentViewController?.view.window,
                event.window !== self.fallback,
@@ -80,11 +75,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             preferences.welcomePresented()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.showWelcome() }
         }
-        if CommandLine.arguments.contains("--show-panel") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.togglePanel() }
-        }
-        if CommandLine.arguments.contains("--show-trends") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.showHistory() }
+        let trends = CommandLine.arguments.contains("--show-trends")
+        if trends || CommandLine.arguments.contains("--show-panel") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                if trends { self.monitor.pane = .trends }
+                self.togglePanel()
+            }
         }
     }
     @objc private func place() {
@@ -144,31 +140,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         } else if !flag { togglePanel() }
         return true
     }
-    private func showHistory() {
-        closePanel()
-        if historyWindow == nil {
-            let window = UtilityWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            window.title = "Headroom · Trends"
-            window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: HistoryView(monitor: monitor))
-            window.center()
-            historyWindow = window
-        }
-        historyWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-    func showSettings(_ tab: SettingsTab? = nil) {
-        closePanel()
-        if let tab { settingsRouter.tab = tab }
-        windows.show(.settings, title: "Headroom Settings") {
-            SettingsView(monitor: monitor, router: settingsRouter, showAbout: { [weak self] in self?.showAbout() })
-        }
-    }
-    func showAbout() {
-        closePanel()
-        windows.show(.about, title: "About Headroom") { AboutView() }
-    }
     private func showWelcome() {
         closePanel()
         let notch = NSScreen.screens.contains { $0.safeAreaInsets.top > 0 && $0.auxiliaryTopLeftArea != nil }
@@ -176,8 +147,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             WelcomeView(monitor: monitor, updater: monitor.updater, notch: notch, done: { [weak self] in self?.windows.close(.welcome) })
         }
     }
-    @objc private func openSettingsFromMenu(_ sender: Any?) { showSettings() }
-    @objc private func openAboutFromMenu(_ sender: Any?) { showAbout() }
+    @objc private func openSettingsFromMenu(_ sender: Any?) {
+        if !popover.isShown && fallback == nil { togglePanel() }
+        monitor.pane = .settings
+    }
+    @objc private func openAboutFromMenu(_ sender: Any?) {
+        openSettingsFromMenu(sender)
+        monitor.settings.tab = .about
+    }
     /// Never shown (accessory apps have no menu bar), but its key equivalents
     /// still work while Headroom is active: ⌘, ⌘Q, and editing in text fields.
     private func installMainMenu() {

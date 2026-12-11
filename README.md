@@ -7,11 +7,9 @@
 **How much room does your Mac have left?** Headroom is a small native macOS
 utility that shows memory pressure and free disk space where you already
 look: in the notch, in the menu bar, or from the Dock. Click a card to
-see its details, or click Apps to
-see which apps use the most memory and quit them safely, follow 24-hour
-trends, and optionally keep an eye on your coding-plan limits and running
-coding agents. It reads what macOS already measures, keeps its history on
-your Mac, and never deletes anything.
+expand it in place. Click again to collapse it. Open Apps to find memory
+consumers and quit them safely. Switch between Monitor, Trends and Settings
+at the top of the same panel. History stays on your Mac.
 
 <p align="center">
   <img src="docs/scene-laptop.png" alt="Headroom's panel opening from the notch on a laptop, with memory, disk, plan limits, and apps with Quit buttons, shown with demo data" width="47.5%">

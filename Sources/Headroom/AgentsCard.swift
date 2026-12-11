@@ -26,7 +26,7 @@ struct AgentsCard: View {
     @ObservedObject var monitor: MemoryMonitor
     var isNotch = false
     var compact = false
-    private static let maxRows = 4
+    @State private var showBreakdown = false
 
     private var agents: AgentSnapshot { monitor.agents }
     /// Live, then stuck, then zombie; most recent activity first within each.
@@ -70,7 +70,7 @@ struct AgentsCard: View {
                     if agents.attentionCount > 0 {
                         Text("\(agents.attentionCount) to check").foregroundStyle(Color(nsColor: Palette.attention))
                     }
-                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down").foregroundStyle(.secondary)
                 }.font(.system(size: 12))
                 usageChart
             }.monitorTile()
@@ -79,27 +79,26 @@ struct AgentsCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     header
                     content(now: context.date)
+                    if showBreakdown { AgentsSection(monitor: monitor, compact: true) }
                 }
             }.padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(isNotch ? 0.055 : 0.035)))
-                .padding(.horizontal, 16).padding(.top, 8)
         }
     }
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("AGENTS").font(.system(size: 10, weight: .semibold)).tracking(1.1).foregroundStyle(.secondary)
             if !agents.roots.isEmpty {
                 Text(summary).font(.system(size: 11, weight: .medium)).monospacedDigit().lineLimit(1)
                     .foregroundStyle(running.isEmpty ? .secondary : .primary)
             }
             Spacer(minLength: 4)
-            Button { monitor.showHistory?() } label: {
-                HStack(spacing: 2) { Text("Details"); Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)) }
+            Button { showBreakdown.toggle() } label: {
+                HStack(spacing: 2) { Text("Details"); Image(systemName: showBreakdown ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)) }
             }
             .buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(.secondary)
-            .help("Open the agents breakdown").accessibilityLabel("Open the agents breakdown")
+            .accessibilityLabel(showBreakdown ? "Hide agent breakdown" : "Show agent breakdown")
         }
     }
 
@@ -113,14 +112,8 @@ struct AgentsCard: View {
                 quietLine(idleLine(now: now))
             } else {
                 VStack(spacing: 1) {
-                    ForEach(nowRows.prefix(Self.maxRows), id: \.filePath) { session in
+                    ForEach(nowRows, id: \.filePath) { session in
                         AgentSessionRow(session: session, now: now, monitor: monitor)
-                    }
-                    if nowRows.count > Self.maxRows {
-                        Button { monitor.showHistory?() } label: {
-                            Text("+\(nowRows.count - Self.maxRows) more").font(.system(size: 10)).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6)
-                        }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal, -6)
             }

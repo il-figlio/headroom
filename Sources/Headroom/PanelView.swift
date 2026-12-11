@@ -42,26 +42,23 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if let page {
-                    Button { self.page = nil; search = "" } label: {
-                        Label("Monitor", systemImage: "chevron.left").frame(height: 28)
-                    }.buttonStyle(.plain).foregroundStyle(.secondary)
-                    Text(page.rawValue.capitalized).fontWeight(.semibold)
-                } else {
-                    BrandIcon(size: 26)
-                    Text("Headroom").font(.system(size: 14, weight: .semibold))
-                }
+                BrandIcon(size: 26).accessibilityLabel("Headroom")
+                Picker("View", selection: $monitor.pane) {
+                    ForEach(MemoryMonitor.Pane.allCases, id: \.self) { pane in
+                        Text(pane.rawValue.capitalized).tag(pane)
+                    }
+                }.pickerStyle(.segmented).labelsHidden().onChange(of: monitor.pane) { _ in pin() }
                 Spacer()
                 Menu {
-                    Button("About Headroom") { monitor.showAbout?() }
-                    Button("Settings…") { monitor.showSettings?(nil) }.keyboardShortcut(",", modifiers: .command)
+                    Button("About Headroom") { settings(.about) }
+                    Button("Settings") { monitor.pane = .settings }
                     Divider()
                     Menu("Widgets") {
                         ForEach(PanelWidgets.Widget.allCases) { widget in
                             if widget == .quota && !preferences.limitsEnabled {
                                 // Limits is an opt-in that reads sign-ins; turning
                                 // it on happens in Settings, with the explanation.
-                                Button("Turn On Limits…") { monitor.showSettings?(.limits) }
+                                Button("Turn On Limits…") { settings(.limits) }
                             } else {
                                 Toggle(widget.title, isOn: widgets.widgetBinding(widget))
                             }
@@ -72,7 +69,7 @@ struct PanelView: View {
                     }
                     Button(monitor.loginEnabled ? "Disable launch at login" : "Launch at login") { monitor.toggleLogin() }
                     Divider()
-                    Button("Trends & recommendations") { monitor.showHistory?() }
+                    Button("Trends & recommendations") { monitor.pane = .trends }
                     Button("Open log.md") { monitor.openLog() }
                     Button(monitor.historyEnabled ? "Pause history" : "Resume history") { monitor.historyEnabled.toggle() }
                     Button("Archive history…") { monitor.archiveHistory() }
@@ -86,16 +83,17 @@ struct PanelView: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Close panel")
                     .accessibilityLabel("Close panel")
             }.padding(.horizontal, 16).frame(height: 54)
-            if page == .apps {
-                appList
-            } else {
-                ScrollView {
-                    if let page {
-                        details(page)
-                    } else {
-                        overview
-                    }
-                }.id(page)
+            switch monitor.pane {
+            case .settings: SettingsView(monitor: monitor, router: monitor.settings, embedded: true)
+            case .trends: HistoryView(monitor: monitor, compact: true)
+            case .monitor:
+                ScrollViewReader { proxy in
+                    ScrollView { overview }
+                        .onAppear { if let page { proxy.scrollTo(page, anchor: .top) } }
+                        .onChange(of: page) { target in
+                            if let target { proxy.scrollTo(target, anchor: .top) }
+                        }
+                }
             }
         }
         .frame(width: PanelMetrics.width, height: PanelMetrics.size().height, alignment: .top)
@@ -108,7 +106,22 @@ struct PanelView: View {
         .onExitCommand(perform: close)
     }
 
-    private func show(_ target: Page) { pin(); page = target }
+    private func show(_ target: Page) { pin(); page = page == target ? nil : target }
+
+    private func settings(_ tab: SettingsTab) {
+        monitor.settings.tab = tab
+        monitor.pane = .settings
+    }
+
+    private func disclosure(_ target: Page, title: String, symbol: String) -> some View {
+        Button { show(target) } label: {
+            HStack {
+                Label(title, systemImage: symbol).fontWeight(.semibold)
+                Spacer()
+                Image(systemName: "chevron.up").foregroundStyle(.secondary)
+            }.font(.system(size: 12)).frame(height: 28).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel("Collapse \(title)")
+    }
 
     private var overview: some View {
         VStack(spacing: 9) {
@@ -116,16 +129,33 @@ struct PanelView: View {
             HStack(spacing: 8) {
                 if widgets.isVisible(.memory) { metric(.memory).contextMenu { hideButton(.memory) } }
                 if widgets.isVisible(.disk) { metric(.disk).contextMenu { hideButton(.disk) } }
+            }.id(page == .disk ? Page.disk : Page.memory)
+            if page == .memory || page == .disk {
+                resourceDetails(memory: page == .memory)
             }
             if widgets.isVisible(.agents) {
-                Button { show(.agents) } label: {
-                    AgentsCard(monitor: monitor, isNotch: isNotch, compact: true)
-                }.buttonStyle(.plain).contextMenu { hideButton(.agents) }
+                VStack(spacing: 4) {
+                    if page == .agents {
+                        disclosure(.agents, title: "Agents", symbol: "terminal")
+                        AgentsCard(monitor: monitor, isNotch: isNotch)
+                    } else {
+                        Button { show(.agents) } label: {
+                            AgentsCard(monitor: monitor, isNotch: isNotch, compact: true)
+                        }.buttonStyle(.plain)
+                    }
+                }.id(Page.agents).contextMenu { hideButton(.agents) }
             }
             if widgets.isVisible(.quota), preferences.limitsEnabled {
-                Button { show(.limits) } label: {
-                    QuotaSummary(monitor: monitor).monitorTile()
-                }.buttonStyle(.plain).contextMenu { hideButton(.quota) }
+                VStack(spacing: 4) {
+                    if page == .limits {
+                        disclosure(.limits, title: "Limits", symbol: "gauge")
+                        limitsDetails
+                    } else {
+                        Button { show(.limits) } label: {
+                            QuotaSummary(monitor: monitor).monitorTile()
+                        }.buttonStyle(.plain)
+                    }
+                }.id(Page.limits).contextMenu { hideButton(.quota) }
             }
             Button { show(.apps) } label: {
                 HStack {
@@ -134,9 +164,10 @@ struct PanelView: View {
                     if let largest = monitor.apps.max(by: { ($0.bytes ?? 0) < ($1.bytes ?? 0) }), let bytes = largest.bytes {
                         Text("\(largest.app.name) · \(MemoryFormat.string(bytes))").foregroundStyle(.secondary).lineLimit(1)
                     }
-                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    Image(systemName: page == .apps ? "chevron.up" : "chevron.down").foregroundStyle(.secondary)
                 }.font(.system(size: 12)).padding(.horizontal, 4).frame(height: 32).contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).id(Page.apps)
+            if page == .apps { appList }
         }.padding(.horizontal, 14).padding(.bottom, 8)
     }
 
@@ -150,7 +181,7 @@ struct PanelView: View {
                 HStack {
                     Label(memory ? "Memory" : "Disk free", systemImage: memory ? "memorychip" : "internaldrive")
                     Spacer()
-                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    Image(systemName: page == target ? "chevron.up" : "chevron.down").foregroundStyle(.secondary)
                 }.font(.system(size: 12, weight: .medium))
                 Text(valid ? MemoryFormat.compact(memory ? monitor.memory.used : monitor.disk.free) : "—")
                     .font(.system(size: 23, weight: .semibold, design: .rounded)).monospacedDigit()
@@ -172,43 +203,28 @@ struct PanelView: View {
         }
     }
 
-    private func details(_ page: Page) -> some View {
+    private var limitsDetails: some View {
         VStack(alignment: .leading, spacing: 12) {
-            switch page {
-            case .limits:
-                if monitor.quotas.isEmpty {
-                    Text("No plan readings yet. Check your sign-ins in Settings.").padding(.horizontal, 16)
-                } else {
-                    QuotaCard(monitor: monitor, isNotch: isNotch).environment(\.quotaExpandedByDefault, true)
-                }
-                HStack {
-                    Button("Limits settings…") { monitor.showSettings?(.limits) }
-                    Spacer()
-                    if monitor.refreshingLimits { ProgressView().controlSize(.small) }
-                    Button("Refresh") { monitor.refreshLimits() }.disabled(monitor.refreshingLimits)
-                }.padding(.horizontal, 16)
-            case .agents:
-                AgentsCard(monitor: monitor, isNotch: isNotch)
-                Text("Activity comes from local sessions. It doesn’t measure the allowance left on your plan.")
-                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16)
-            case .disk, .memory:
-                resourceDetails(memory: page == .memory).padding(.horizontal, 16)
-            case .apps: EmptyView()
+            if monitor.quotas.isEmpty {
+                Text("No plan readings yet. Check your sign-ins in Settings.")
+            } else {
+                QuotaCard(monitor: monitor, isNotch: isNotch).environment(\.quotaExpandedByDefault, true)
             }
-            Button("Trends & advice") { monitor.showHistory?() }.padding(.horizontal, 16)
+            HStack {
+                Button("Limits settings") { settings(.limits) }
+                Spacer()
+                if monitor.refreshingLimits { ProgressView().controlSize(.small) }
+                Button("Refresh") { monitor.refreshLimits() }.disabled(monitor.refreshingLimits)
+            }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 16)
     }
 
     private func resourceDetails(memory: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if memory ? monitor.memory.valid : monitor.disk.valid {
-                Text(MemoryFormat.compact(memory ? monitor.memory.used : monitor.disk.free) + (memory ? " used" : " free"))
-                    .font(.system(size: 24, weight: .semibold, design: .rounded))
                 Text(memory ? "\(monitor.memory.pressure.title) pressure · \(MemoryFormat.compact(monitor.memory.total)) installed" : "\(MemoryFormat.compact(monitor.disk.used)) used of \(MemoryFormat.compact(monitor.disk.total))")
                     .foregroundStyle(.secondary)
             } else { Text("Reading unavailable") }
-            graph(memory).frame(height: 80)
-            Text(memory ? "Memory used · Last 24 hours" : "Disk free · Last 24 hours").font(.caption).foregroundStyle(.secondary)
             Divider()
             if memory {
                 if monitor.memory.valid {
@@ -233,13 +249,12 @@ struct PanelView: View {
     private var appList: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("APPS").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(.secondary)
                 Spacer()
                 Text("Helpers included").font(.system(size: 10)).foregroundStyle(.secondary)
                 Button { monitor.refresh() } label: { Image(systemName: "arrow.clockwise").frame(width: 24, height: 24) }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Refresh and sort by memory")
                     .accessibilityLabel("Refresh and sort by memory")
-            }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 4)
+            }.padding(.horizontal, 8).padding(.bottom, 4)
 
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -247,13 +262,11 @@ struct PanelView: View {
             }.padding(8).background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.05)))
                 .padding(.horizontal, 16).padding(.bottom, 7)
 
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    if monitor.loading { ProgressView().controlSize(.small).frame(height: 150) }
-                    else if filteredApps.isEmpty { Text(search.isEmpty ? "No apps to show" : "No matching apps").foregroundStyle(.secondary).frame(height: 150) }
-                    else { ForEach(filteredApps) { row in AppRow(row: row, maxBytes: maxAppBytes, monitor: monitor) } }
-                }.padding(.horizontal, 10)
-            }.frame(maxHeight: .infinity)
+            LazyVStack(spacing: 2) {
+                if monitor.loading { ProgressView().controlSize(.small).frame(height: 150) }
+                else if filteredApps.isEmpty { Text(search.isEmpty ? "No apps to show" : "No matching apps").foregroundStyle(.secondary).frame(height: 150) }
+                else { ForEach(filteredApps) { row in AppRow(row: row, maxBytes: maxAppBytes, monitor: monitor) } }
+            }
 
             if let message = monitor.message {
                 Text(message).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3)
@@ -263,7 +276,7 @@ struct PanelView: View {
             HStack {
                 Text("Quit lets apps ask to save.").font(.system(size: 10)).foregroundStyle(.secondary)
                 Spacer()
-                Button("Trends & advice") { monitor.showHistory?() }.buttonStyle(.plain).font(.system(size: 10))
+                Button("Trends & advice") { monitor.pane = .trends }.buttonStyle(.plain).font(.system(size: 10))
             }.padding(.horizontal, 20).padding(.vertical, 13)
         }
     }

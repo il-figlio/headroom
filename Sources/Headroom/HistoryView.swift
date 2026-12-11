@@ -4,12 +4,13 @@ import HeadroomCore
 
 struct HistoryView: View {
     @ObservedObject var monitor: MemoryMonitor
+    var compact = false
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Trends & recommendations").font(.system(size: 23, weight: .semibold, design: .rounded))
+                        if !compact { Text("Trends & recommendations").font(.system(size: 23, weight: .semibold, design: .rounded)) }
                         Text("Last 24 hours · \(monitor.trends.sampleCount) samples").font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -22,7 +23,7 @@ struct HistoryView: View {
                 if let problem = monitor.historyProblem {
                     Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
-                HStack(spacing: 24) {
+                HStack(spacing: compact ? 14 : 24) {
                     stat("Observed", "\(Int(monitor.trends.observedMinutes.rounded())) min")
                     stat("Under pressure", "\(Int(monitor.trends.pressuredMinutes.rounded())) min")
                     stat("Peak swap", MemoryFormat.string(monitor.trends.peakSwap))
@@ -60,7 +61,7 @@ struct HistoryView: View {
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     if let free = monitor.trends.latestDiskFree, let total = monitor.trends.latestDiskTotal, total > 0 {
-                        HStack(spacing: 24) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: compact ? 2 : 4), spacing: 12) {
                             stat("Free now", MemoryFormat.string(free))
                             stat("Purgeable", MemoryFormat.string(monitor.trends.latestDiskPurgeable ?? 0))
                             stat("Filled/day", monitor.trends.diskRateGBPerDay.map { $0 > 0.1 ? MemoryFormat.compact(UInt64($0 * 1_073_741_824)) : "flat" } ?? "—")
@@ -106,7 +107,7 @@ struct HistoryView: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
-                AgentsSection(monitor: monitor)
+                AgentsSection(monitor: monitor, compact: compact)
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Recommendations").font(.headline)
@@ -126,7 +127,7 @@ struct HistoryView: View {
                     }
                 }
                 Divider()
-                HStack {
+                (compact ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())) {
                     Button("Open log.md") { monitor.openLog() }
                     Button("Show history folder") { monitor.revealHistory() }
                     Spacer()
@@ -134,13 +135,13 @@ struct HistoryView: View {
                 }
                 Text("One app snapshot about every minute. Thirty days retained locally. Sleep and downtime aren't counted as observed time. Recommendations use measured rules and don't send data to an AI service.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }.padding(24)
-        }.frame(minWidth: 600, minHeight: 660).background(Color(nsColor: .windowBackgroundColor))
+            }.padding(compact ? 14 : 24)
+        }.frame(minWidth: compact ? 0 : 600, minHeight: compact ? 0 : 660)
     }
     private func stat(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 20, weight: .medium, design: .rounded)).monospacedDigit()
+            Text(value).font(.system(size: compact ? 16 : 20, weight: .medium, design: .rounded)).monospacedDigit()
         }
     }
     private func consumerRow(_ item: DiskConsumer) -> some View {

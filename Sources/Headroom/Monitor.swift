@@ -122,10 +122,9 @@ final class MemoryMonitor: ObservableObject {
     var placementChanged: (() -> Void)?
     var changed: (() -> Void)?
     var openActivityMonitor: (() -> Void)?
-    var showHistory: (() -> Void)?
-    /// nil keeps whichever tab Settings last showed.
-    var showSettings: ((SettingsTab?) -> Void)?
-    var showAbout: (() -> Void)?
+    enum Pane: String, CaseIterable { case monitor, trends, settings }
+    @Published var pane: Pane = .monitor
+    let settings = SettingsRouter()
     var checkForUpdates: (() -> Void)?
     let updater = UpdateChecker()
     /// Main-owned, like `historyEnabled`; each sample snapshots both.

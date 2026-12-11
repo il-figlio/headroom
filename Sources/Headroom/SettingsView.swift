@@ -3,7 +3,7 @@ import SwiftUI
 import HeadroomCore
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, limits, history, updates
+    case general, limits, history, updates, about
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -11,6 +11,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .limits: return "Limits"
         case .history: return "History"
         case .updates: return "Updates"
+        case .about: return "About"
         }
     }
     var symbol: String {
@@ -19,6 +20,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .limits: return "speedometer"
         case .history: return "clock.arrow.circlepath"
         case .updates: return "arrow.down.circle"
+        case .about: return "info.circle"
         }
     }
 }
@@ -31,8 +33,7 @@ final class SettingsRouter: ObservableObject {
 struct SettingsView: View {
     @ObservedObject var monitor: MemoryMonitor
     @ObservedObject var router: SettingsRouter
-    var showAbout: () -> Void = {}
-    static let size = CGSize(width: 520, height: 540)
+    var embedded = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,14 +47,15 @@ struct SettingsView: View {
             Divider()
             Group {
                 switch router.tab {
-                case .general: GeneralSettings(monitor: monitor, showAbout: showAbout)
+                case .general: GeneralSettings(monitor: monitor, showAbout: { router.tab = .about })
                 case .limits: LimitsSettings(monitor: monitor)
                 case .history: HistorySettings(monitor: monitor)
                 case .updates: UpdateSettings(monitor: monitor, updater: monitor.updater)
+                case .about: ScrollView { AboutView() }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(width: embedded ? nil : 520, height: embedded ? nil : 540)
     }
 }
 
@@ -356,7 +358,7 @@ private struct HistorySettings: View {
                 }
             }
             Section {
-                row("Trends & recommendations", button: "Open") { monitor.showHistory?() }
+                row("Trends & recommendations", button: "Open") { monitor.pane = .trends }
                 row("Plain-text log (log.md)", button: "Open") { monitor.openLog() }
                 row("History folder", button: "Show in Finder") { monitor.revealHistory() }
                 row("Start a fresh baseline", button: "Archive…") { monitor.archiveHistory() }

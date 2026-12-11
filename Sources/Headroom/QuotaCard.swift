@@ -13,7 +13,7 @@ struct QuotaSummary: View {
                     Label("Limits", systemImage: "gauge").fontWeight(.semibold)
                     Spacer()
                     Text("Used").foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down").foregroundStyle(.secondary)
                 }
                 if monitor.quotas.isEmpty {
                     Text(monitor.refreshingLimits ? "Checking limits…" : "No readings yet · Check sign-ins")
@@ -71,7 +71,6 @@ struct QuotaCard: View {
             // Re-evaluates staleness and passed resets without waiting for a poll.
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 VStack(alignment: .leading, spacing: 11) {
-                    Text("LIMITS").font(.system(size: 10, weight: .semibold)).tracking(1.1).foregroundStyle(.secondary)
                     ForEach(monitor.quotas) { reading in
                         QuotaAccountBlock(reading: reading, now: context.date)
                         if let estimate = monitor.pace.estimate(for: reading, now: context.date) {
@@ -83,7 +82,6 @@ struct QuotaCard: View {
             }.padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(isNotch ? 0.055 : 0.035)))
-                .padding(.horizontal, 16).padding(.top, 8)
         }
     }
 }

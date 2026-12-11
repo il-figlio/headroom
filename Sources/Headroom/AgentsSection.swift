@@ -17,6 +17,7 @@ extension SessionHealth {
 /// folders, and the most recent sessions across every provider.
 struct AgentsSection: View {
     @ObservedObject var monitor: MemoryMonitor
+    var compact = false
     @ObservedObject private var widgets = PanelWidgets.shared
 
     private var agents: AgentSnapshot { monitor.agents }
@@ -48,7 +49,7 @@ struct AgentsSection: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                HStack(spacing: 24) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: compact ? 2 : 4), spacing: 12) {
                     // No process list and nothing writing: unknown, not zero.
                     stat("Active now", agents.processListAvailable || !agents.live.isEmpty ? "\(agents.live.count)" : "—")
                     stat("Sessions today", "\(sessionsToday)")
@@ -106,7 +107,7 @@ struct AgentsSection: View {
     }
 
     private func sessionRow(_ session: AgentSession) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: compact ? 5 : 8) {
             Circle().fill(Color(nsColor: session.health.color)).frame(width: 7, height: 7)
                 .help(session.pid.map { "\(session.health.title) · pid \($0)" } ?? session.health.title)
             Text(session.kind.title).font(.system(size: 12, weight: .medium))
@@ -114,7 +115,7 @@ struct AgentsSection: View {
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 4)
-            if let at = session.lastEventAt {
+            if !compact, let at = session.lastEventAt {
                 Text(at, style: .relative).font(.system(size: 10)).foregroundStyle(.secondary)
             }
             Text(TokenFormat.compact(session.tokens.total))
