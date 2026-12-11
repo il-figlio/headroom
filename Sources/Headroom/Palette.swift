@@ -1,10 +1,10 @@
 import AppKit
+import SwiftUI
 import HeadroomCore
 
-/// Every colour in the panel plays one role. Status colours say how a reading
-/// is doing; provider colours say which agent tool a session or chart bar
-/// belongs to; usage meters are neutral until they need attention. No colour
-/// serves two roles, so nothing suggests a link that isn't there.
+/// Colour means status and nothing else: how a reading is doing. Agents,
+/// usage meters and chart series are grey, so no colour suggests a link
+/// that isn't there.
 ///
 /// The colour-blind set is Okabe–Ito, the same values MC Desktop's
 /// colour-blind swarm tiles use, so the apps match. Colour only: no glyphs.
@@ -24,27 +24,12 @@ enum Palette {
     static var attention: NSColor { colorBlind ? hex(0xE69F00) : .systemOrange }
     static var critical: NSColor { colorBlind ? hex(0xD55E00) : .systemRed }
 
-    // MARK: Providers. None of these is green, orange or red, so a provider
-    // never reads as a status.
+    // MARK: Agents. Like Readout, agents are told apart by name, not hue:
+    // the burn chart stacks them in grey shades by their order in the
+    // legend, so no agent colour can be mistaken for a status.
 
-    static func provider(_ kind: AgentKind) -> NSColor {
-        if colorBlind {
-            switch kind {
-            case .claude: return hex(0xCC79A7)
-            case .codex: return hex(0x0072B2)
-            case .openclaw: return hex(0x56B4E9)
-            case .gemini: return hex(0xF0E442)
-            default: return hex(0x999999)
-            }
-        }
-        switch kind {
-        case .claude: return .systemPurple
-        case .codex: return .systemBlue
-        case .openclaw: return .systemCyan
-        case .gemini: return .systemPink
-        case .devin: return .systemBrown
-        default: return .systemGray
-        }
+    static func series(_ index: Int) -> Color {
+        Color.primary.opacity([0.55, 0.3, 0.18][min(index, 2)])
     }
 
     /// Usage meters (plan limits, per-app memory) before they need attention.

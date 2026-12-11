@@ -19,12 +19,6 @@ enum TokenFormat {
     }
 }
 
-/// Session dots and burn-chart bars. Agent families that match nothing
-/// specific fall back to gray so the legend stays quiet.
-extension AgentKind {
-    var color: NSColor { Palette.provider(self) }
-}
-
 /// AGENTS card, capacity first: one row per session that's running (or
 /// needs attention) with its live memory footprint, then a compact 12-hour
 /// burn chart. Opt-in widget — scanning only matters while it's visible.
@@ -126,9 +120,9 @@ struct AgentsCard: View {
                     BurnChart(burn: burn, kinds: burnKinds, maxTokens: burnMax)
                     HStack(spacing: 8) {
                         Text("12h")
-                        ForEach(burnKinds, id: \.self) { kind in
+                        ForEach(Array(burnKinds.enumerated()), id: \.element) { index, kind in
                             HStack(spacing: 3) {
-                                RoundedRectangle(cornerRadius: 1).fill(Color(nsColor: kind.color)).frame(width: 5, height: 5)
+                                RoundedRectangle(cornerRadius: 1).fill(Palette.series(index)).frame(width: 5, height: 5)
                                 Text(kind.title)
                             }
                         }
@@ -184,7 +178,6 @@ struct AgentSessionRow: View {
     }
     var body: some View {
         HStack(spacing: 7) {
-            Circle().fill(Color(nsColor: session.kind.color)).frame(width: 7, height: 7)
             Text(project).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
             Text(session.kind.title).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
             if session.health == .stuck || session.health == .zombie {
@@ -269,10 +262,10 @@ struct BurnColumn: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(kinds.reversed(), id: \.self) { kind in
+            ForEach(Array(kinds.enumerated()).reversed(), id: \.element) { index, kind in
                 let tokens = Double(bucket.tokens[kind] ?? 0)
                 if tokens > 0 {
-                    Rectangle().fill(Color(nsColor: kind.color))
+                    Rectangle().fill(Palette.series(index))
                         .frame(height: max(1, height * tokens / total))
                 }
             }
