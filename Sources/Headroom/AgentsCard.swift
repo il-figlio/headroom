@@ -116,14 +116,15 @@ struct AgentsCard: View {
                 }.padding(.horizontal, -6)
             }
             if burnMax > 0 {
+                let kinds = burnKinds
                 VStack(alignment: .leading, spacing: 4) {
-                    BurnChart(burn: burn, kinds: burnKinds, maxTokens: burnMax)
+                    BurnChart(burn: burn, kinds: kinds, maxTokens: burnMax)
                     HStack(spacing: 8) {
                         Text("12h")
-                        ForEach(Array(burnKinds.enumerated()), id: \.element) { index, kind in
+                        ForEach(Array(kinds.prefix(3).enumerated()), id: \.element) { index, kind in
                             HStack(spacing: 3) {
-                                RoundedRectangle(cornerRadius: 1).fill(Palette.series(index)).frame(width: 5, height: 5)
-                                Text(kind.title)
+                                RoundedRectangle(cornerRadius: 1).fill(Palette.series(index)).frame(width: 7, height: 7)
+                                Text(index == 2 && kinds.count > 3 ? "Other" : kind.title)
                             }
                         }
                         Spacer(minLength: 4)
@@ -262,8 +263,11 @@ struct BurnColumn: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(Array(kinds.enumerated()).reversed(), id: \.element) { index, kind in
-                let tokens = Double(bucket.tokens[kind] ?? 0)
+            // Combine overflow into one segment, retaining each name in VoiceOver.
+            ForEach(Array(kinds.prefix(3).enumerated()).reversed(), id: \.element) { index, kind in
+                let tokens = index == 2
+                    ? kinds.dropFirst(2).reduce(0.0) { $0 + Double(bucket.tokens[$1] ?? 0) }
+                    : Double(bucket.tokens[kind] ?? 0)
                 if tokens > 0 {
                     Rectangle().fill(Palette.series(index))
                         .frame(height: max(1, height * tokens / total))

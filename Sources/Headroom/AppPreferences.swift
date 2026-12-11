@@ -14,7 +14,7 @@ final class AppPreferences: ObservableObject {
     /// Claude Code's Keychain sign-in was connected with Settings' Connect
     /// button; off until then. Only has an effect while Limits is on.
     @Published private(set) var claudeCodeConnected: Bool
-    /// Okabe–Ito colours for status and providers (see Palette); off by default.
+    /// Okabe–Ito status colours; off by default.
     @Published private(set) var colorBlindColors: Bool
     /// Settled at launch; the welcome window shows at most once per install.
     let showWelcome: Bool

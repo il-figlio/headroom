@@ -63,15 +63,7 @@ enum QuotaDisplay {
             ? date.formatted(date: .omitted, time: .shortened)
             : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
-    static func fullReset(_ date: Date, now: Date) -> String {
-        let stamp = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
-        guard date > now else { return stamp }
-        let until = DateComponentsFormatter()
-        until.unitsStyle = .abbreviated; until.allowedUnits = [.day, .hour, .minute]; until.maximumUnitCount = 2
-        return stamp + (until.string(from: date.timeIntervalSince(now)).map { " (in \($0))" } ?? "")
-    }
-    /// Compact header badge: "as of 2:14 PM", or "as of Nov 23" when it isn't
-    /// today. The full timestamp lives in the hover detail.
+    /// Compact header badge: "as of 2:14 PM", or "as of Nov 23" for older readings.
     static func asOf(_ date: Date) -> String {
         "as of " + (Calendar.current.isDateInToday(date)
                     ? date.formatted(date: .omitted, time: .shortened)

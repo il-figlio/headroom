@@ -1,13 +1,11 @@
 import AppKit
 import SwiftUI
-import HeadroomCore
 
 /// Colour means status and nothing else: how a reading is doing. Agents,
 /// usage meters and chart series are grey, so no colour suggests a link
 /// that isn't there.
 ///
-/// The colour-blind set is Okabe–Ito, the same values MC Desktop's
-/// colour-blind swarm tiles use, so the apps match. Colour only: no glyphs.
+/// The optional status colours come from the Okabe–Ito palette.
 enum Palette {
     /// Settings → General → "Colour-blind colours"; off by default. Set by
     /// AppPreferences, which owns the stored setting.
@@ -24,12 +22,9 @@ enum Palette {
     static var attention: NSColor { colorBlind ? hex(0xE69F00) : .systemOrange }
     static var critical: NSColor { colorBlind ? hex(0xD55E00) : .systemRed }
 
-    // MARK: Agents. Like Readout, agents are told apart by name, not hue:
-    // the burn chart stacks them in grey shades by their order in the
-    // legend, so no agent colour can be mistaken for a status.
-
+    // Give the first two series the widest separation in both appearances.
     static func series(_ index: Int) -> Color {
-        Color.primary.opacity([0.55, 0.3, 0.18][min(index, 2)])
+        Color.primary.opacity([1.0, 0.40, 0.70][index])
     }
 
     /// Usage meters (plan limits, per-app memory) before they need attention.

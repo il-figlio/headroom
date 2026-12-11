@@ -128,7 +128,7 @@ private struct GeneralSettings: View {
             Section {
                 Toggle(isOn: preferences.colorBlindBinding) {
                     Text("Colour-blind colours")
-                    Text("Okabe–Ito colours, which stay distinct with every common type of colour blindness.")
+                    Text("Use the Okabe–Ito palette for status indicators and warnings.")
                 }
             }
             Section {
