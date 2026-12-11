@@ -232,7 +232,12 @@ final class HoverBubble {
         host.frame = NSRect(origin: .zero, size: size)
         panel.contentView = host
         panel.level = NSWindow.Level(rawValue: max(parent.level.rawValue, NSWindow.Level.popUpMenu.rawValue) + 1)
-        panel.setFrame(frame(for: size, anchor: anchor, screen: parent.screen ?? NSScreen.main), display: true)
+        // The display that holds the hovered region, never `NSScreen.main` (which
+        // follows the key window and can be another display when Headroom isn't
+        // active). Clamping to the wrong display moved the bubble onto it.
+        let center = NSPoint(x: anchor.midX, y: anchor.midY)
+        let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? parent.screen
+        panel.setFrame(frame(for: size, anchor: anchor, screen: screen), display: true)
         panel.orderFrontRegardless()
         installMonitors()
     }

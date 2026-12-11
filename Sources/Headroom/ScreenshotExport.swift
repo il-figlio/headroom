@@ -75,7 +75,6 @@ enum ScreenshotExport {
         let panel = PanelView(monitor: monitor, close: {})
         bubbles.append(("Memory · \(monitor.memory.pressure.title) pressure", panel.memoryDetail))
         bubbles.append(("Disk · \(MemoryFormat.string(monitor.disk.free)) free", panel.diskDetail))
-        if let app = monitor.apps.first { bubbles.append((app.app.name, AppRow(row: app, maxBytes: 0, monitor: monitor).detail)) }
         for session in monitor.agents.sessions.prefix(2) {
             let row = AgentSessionRow(session: session, now: now, monitor: monitor)
             bubbles.append(("\(row.project) — \(session.kind.title)", row.detailLines))

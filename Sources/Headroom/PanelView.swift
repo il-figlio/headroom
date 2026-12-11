@@ -339,24 +339,6 @@ struct AppRow: View {
             }.accessibilityHidden(true)
         }
         .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(hover ? 0.055 : 0)))
-        .hoverDetail(row.app.name, detail, hovering: $hover)
-    }
-
-    var detail: [String] {
-        var lines: [String] = []
-        if let bytes = row.bytes {
-            lines.append((row.unreadableCount > 0 ? "At least " : "Footprint ") + MemoryFormat.string(bytes) + " (app + helpers)")
-        } else {
-            lines.append("Memory reading unavailable")
-        }
-        lines.append(row.processCount == 1 ? "1 process" : "\(row.processCount) processes")
-        if row.unreadableCount > 0 {
-            lines.append("Partial reading: \(row.unreadableCount) of \(row.processCount) processes aren't readable.")
-        }
-        lines.append("Shared memory can overlap between apps.")
-        if let launched = row.app.launchDate {
-            lines.append("Running since " + launched.formatted(date: .abbreviated, time: .shortened))
-        }
-        return lines
+        .trackHover($hover)
     }
 }
