@@ -6,7 +6,8 @@
 
 **How much room does your Mac have left?** Headroom is a small native macOS
 utility that shows memory pressure and free disk space where you already
-look: in the notch on MacBooks, or in the menu bar on other Macs. Open it to
+look: in the notch, in the menu bar, or from the Dock. Click a card to
+see its details, or click Apps to
 see which apps use the most memory and quit them safely, follow 24-hour
 trends, and optionally keep an eye on your coding-plan limits and running
 coding agents. It reads what macOS already measures, keeps its history on
@@ -55,7 +56,10 @@ Releases are signed with a Developer ID and notarized by Apple.
   reads Claude Code's Keychain sign-in only after you press **Connect**, so
   background checks never show a password prompt. Off
   until you turn it on. Separate rows for named Claude accounts (such as Personal
-  and Work) need the [Ante](https://ante.run) CLI.
+  and Work) need the [Ante](https://ante.run) CLI. In **Settings → Limits →
+  Show in Monitor**, choose the windows each account reports, such as 5h,
+  Week, or individual models. Automatic shows the highest active percentage.
+  Click Limits for every window and its reset time, when available.
 - **Agents:** running coding-agent sessions, their memory, and today's
   tokens and estimated spend. Off by default.
 - **Trends:** 24-hour memory and disk charts, time spent under pressure,

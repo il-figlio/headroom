@@ -346,11 +346,14 @@ public final class CodexQuotaSource: QuotaSource, @unchecked Sendable {
 
     static func windowLabel(seconds: Int?) -> String {
         switch seconds {
-        case 18000: return "5h"
         case 86400: return "Day"
         case 604800: return "Week"
-        case let s?: return s >= 86400 ? "\(s / 86400)d" : "\(s / 3600)h"
-        case nil: return "Window"
+        case let s? where s > 0:
+            if s.isMultiple(of: 86400) { return "\(s / 86400)d" }
+            if s.isMultiple(of: 3600) { return "\(s / 3600)h" }
+            if s.isMultiple(of: 60) { return "\(s / 60)m" }
+            return "\(s)s"
+        default: return "Window"
         }
     }
 
@@ -410,12 +413,8 @@ public final class CodexQuotaSource: QuotaSource, @unchecked Sendable {
         }
         if let primary = response.rateLimit?.primaryWindow?.quotaWindow { reading.windows.append(primary) }
         if let secondary = response.rateLimit?.secondaryWindow?.quotaWindow { reading.windows.append(secondary) }
-        // The first two extra limits that have a usable window.
-        var extras = 0
-        for extra in response.additionalRateLimits where extras < 2 {
+        for extra in response.additionalRateLimits {
             let windows = [extra.rateLimit?.primaryWindow, extra.rateLimit?.secondaryWindow].compactMap { $0?.quotaWindow }
-            guard !windows.isEmpty else { continue }
-            extras += 1
             for window in windows {
                 var labeled = window
                 labeled.label = "\(extra.limitName ?? extra.meteredFeature ?? "Model") · \(window.label)"

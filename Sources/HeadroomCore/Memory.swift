@@ -112,15 +112,16 @@ public enum AppGrouping {
 }
 
 public enum Placement: String, CaseIterable {
-    case automatic, menuBar, notch
+    case automatic, menuBar, notch, dock
     public var title: String {
         switch self {
         case .automatic: return "Automatic"
         case .menuBar: return "Menu bar"
         case .notch: return "Notch"
+        case .dock: return "Dock"
         }
     }
-    public func usesNotch(available: Bool) -> Bool { available && self != .menuBar }
+    public func usesNotch(available: Bool) -> Bool { available && (self == .automatic || self == .notch) }
 }
 
 /// Byte counts in binary units labeled GB/TB, matching what Headroom has

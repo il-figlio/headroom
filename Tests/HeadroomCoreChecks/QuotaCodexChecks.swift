@@ -104,8 +104,8 @@ private let goodBody = """
            {"limit_name": "GPT-5-Spark", "rate_limit": {"secondary_window": {"used_percent": 9, "limit_window_seconds": 604800}}},
            {"limit_name": "Third", "rate_limit": {"primary_window": {"used_percent": 1, "limit_window_seconds": 18000}}}]}
         """)
-        // Unusable entries don't count towards the two extra limits shown.
-        #expect(reading.windows.map(\.label) == ["codex_spark · 5h", "GPT-5-Spark · Week"])
+        // Every usable model is selectable, even after malformed entries.
+        #expect(reading.windows.map(\.label) == ["codex_spark · 5h", "GPT-5-Spark · Week", "Third · 5h"])
         #expect(reading.windows.first?.usedFraction == 0.03)
     }
 

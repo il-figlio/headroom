@@ -2,6 +2,59 @@ import AppKit
 import SwiftUI
 import HeadroomCore
 
+struct QuotaSummary: View {
+    @ObservedObject var monitor: MemoryMonitor
+    @ObservedObject private var preferences = AppPreferences.shared
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("Limits", systemImage: "gauge").fontWeight(.semibold)
+                    Spacer()
+                    Text("Used").foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                if monitor.quotas.isEmpty {
+                    Text(monitor.refreshingLimits ? "Checking limits…" : "No readings yet · Check sign-ins")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(monitor.quotas) { reading in
+                    let stale = reading.isStale(now: context.date)
+                    let windows = reading.monitorWindows(pinned: preferences.pinnedLimits[reading.id] ?? [], now: context.date)
+                    if windows.isEmpty {
+                        HStack {
+                            Text(QuotaDisplay.accountName(reading)).lineLimit(1)
+                            Spacer()
+                            Text(reading.error == nil ? "Awaiting usage" : "Unavailable").foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(Array(windows.enumerated()), id: \.offset) { index, window in
+                        HStack(spacing: 6) {
+                            if index == 0 {
+                                Text(QuotaDisplay.accountName(reading)).lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer(minLength: 0)
+                            Text(window.label).foregroundStyle(.secondary).lineLimit(2).layoutPriority(1)
+                            if window.hasReset(now: context.date) {
+                                Text("Reset · updating").foregroundStyle(.secondary).frame(width: 136, alignment: .trailing)
+                            } else {
+                                ProgressView(value: window.usedFraction).tint(Color.primary.opacity(stale ? 0.48 : 0.82))
+                                    .frame(width: 92).accessibilityHidden(true)
+                                Text("\(QuotaDisplay.percent(window.usedFraction))%")
+                                    .monospacedDigit().frame(width: 38, alignment: .trailing)
+                            }
+                        }.frame(minHeight: 20).accessibilityElement(children: .combine)
+                    }
+                    if stale && !reading.windows.isEmpty {
+                        Text(QuotaDisplay.updated(reading.fetchedAt)).font(.caption).foregroundStyle(Color(nsColor: Palette.attention))
+                    }
+                }
+            }.font(.system(size: 12))
+        }
+    }
+}
+
 /// LIMITS card: subscription quota windows per provider account. Collapsed,
 /// each account shows only its most constrained window; the chevron expands
 /// to every window. Hidden when no provider has reported a reading, and
@@ -21,6 +74,10 @@ struct QuotaCard: View {
                     Text("LIMITS").font(.system(size: 10, weight: .semibold)).tracking(1.1).foregroundStyle(.secondary)
                     ForEach(monitor.quotas) { reading in
                         QuotaAccountBlock(reading: reading, now: context.date)
+                        if let estimate = monitor.pace.estimate(for: reading, now: context.date) {
+                            Text("\(estimate.label) · At this pace, about \(estimate.minutes) min left before reaching the limit.")
+                                .font(.caption).foregroundStyle(Color(nsColor: Palette.attention))
+                        }
                     }
                 }
             }.padding(16)
@@ -191,8 +248,8 @@ struct QuotaWindowRow: View {
     }
     var body: some View {
         HStack(spacing: 8) {
-            Text(window.label).font(.system(size: 9)).foregroundStyle(.secondary)
-                .frame(width: 44, alignment: .leading).lineLimit(1).accessibilityHidden(true)
+            Text(window.label).font(.system(size: 11)).foregroundStyle(.secondary)
+                .frame(width: 82, alignment: .leading).fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
             MeterBar(fraction: passed ? 0 : window.usedFraction,
                      color: passed ? color : window.usedFraction >= 0.98 ? Color(nsColor: Palette.critical)
                          : window.usedFraction >= 0.9 ? Color(nsColor: Palette.attention) : color,
@@ -201,7 +258,7 @@ struct QuotaWindowRow: View {
                      accessibilityValue: spokenValue)
                 .opacity(stale ? 0.4 : 1)
             Text(summary)
-                .font(.system(size: 9.5)).foregroundStyle(passed || stale ? .tertiary : .secondary).monospacedDigit()
+                .font(.system(size: 10.5)).foregroundStyle(.secondary).monospacedDigit()
                 .lineLimit(1).fixedSize()
                 .frame(minWidth: 146, alignment: .trailing)
                 .accessibilityHidden(true)

@@ -25,18 +25,10 @@ enum TokenFormat {
 struct AgentsCard: View {
     @ObservedObject var monitor: MemoryMonitor
     var isNotch = false
+    var compact = false
     private static let maxRows = 4
 
     private var agents: AgentSnapshot { monitor.agents }
-    /// The trailing twelve hourly burn buckets, oldest → newest.
-    private var burn: [HourBurn] { Array(monitor.agentBurn.suffix(12)) }
-    private var burnMax: Double { Double(burn.map { $0.tokens.values.reduce(0, +) }.max() ?? 0) }
-    private var burnCost: Double { burn.reduce(0) { $0 + $1.cost.values.reduce(0, +) } }
-    /// Kinds with any tokens in the window, in stable declaration order so
-    /// the stack and legend never reshuffle between samples.
-    private var burnKinds: [AgentKind] {
-        AgentKind.allCases.filter { kind in burn.contains { ($0.tokens[kind] ?? 0) > 0 } }
-    }
     /// Live, then stuck, then zombie; most recent activity first within each.
     private var nowRows: [AgentSession] {
         let rank: [SessionHealth: Int] = [.live: 0, .stuck: 1, .zombie: 2]
@@ -67,15 +59,32 @@ struct AgentsCard: View {
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            VStack(alignment: .leading, spacing: 8) {
-                header
-                content(now: context.date)
-            }
-        }.padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(isNotch ? 0.055 : 0.035)))
-            .padding(.horizontal, 16).padding(.top, 8)
+        if compact {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Label("Agents", systemImage: "terminal").fontWeight(.semibold)
+                    Spacer()
+                    if agents.scannedAt != nil, agents.processListAvailable {
+                        Text("\(agents.runningSummary.processes) running")
+                    }
+                    if agents.attentionCount > 0 {
+                        Text("\(agents.attentionCount) to check").foregroundStyle(Color(nsColor: Palette.attention))
+                    }
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }.font(.system(size: 12))
+                usageChart
+            }.monitorTile()
+        } else {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                VStack(alignment: .leading, spacing: 8) {
+                    header
+                    content(now: context.date)
+                }
+            }.padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(isNotch ? 0.055 : 0.035)))
+                .padding(.horizontal, 16).padding(.top, 8)
+        }
     }
 
     private var header: some View {
@@ -115,26 +124,34 @@ struct AgentsCard: View {
                     }
                 }.padding(.horizontal, -6)
             }
-            if burnMax > 0 {
-                let kinds = burnKinds
-                VStack(alignment: .leading, spacing: 4) {
-                    BurnChart(burn: burn, kinds: kinds, maxTokens: burnMax)
-                    HStack(spacing: 8) {
-                        Text("12h")
-                        ForEach(Array(kinds.prefix(3).enumerated()), id: \.element) { index, kind in
-                            HStack(spacing: 3) {
-                                RoundedRectangle(cornerRadius: 1).fill(Palette.series(index)).frame(width: 7, height: 7)
-                                Text(index == 2 && kinds.count > 3 ? "Other" : kind.title)
-                            }
+            usageChart
+        }
+    }
+
+    @ViewBuilder private var usageChart: some View {
+        let burn = HourBurn.trailingTwelve(monitor.agentBurn, now: Date())
+        let peak = burn.map { $0.tokens.values.reduce(0, +) }.max() ?? 0
+        if peak > 0 {
+            let kinds = AgentKind.allCases.filter { kind in burn.contains { ($0.tokens[kind] ?? 0) > 0 } }
+            let cost = burn.reduce(0) { $0 + $1.cost.values.reduce(0, +) }
+            VStack(alignment: .leading, spacing: 4) {
+                BurnChart(burn: burn, kinds: kinds, maxTokens: Double(peak))
+                HStack(spacing: 8) {
+                    ForEach(Array(kinds.prefix(3).enumerated()), id: \.element) { index, kind in
+                        HStack(spacing: 3) {
+                            RoundedRectangle(cornerRadius: 1).fill(Palette.series(index)).frame(width: 7, height: 7)
+                            Text(index == 2 && kinds.count > 3 ? "Other" : kind.title)
                         }
-                        Spacer(minLength: 4)
-                        if burnCost > 0 {
-                            Text("~" + TokenFormat.usd(burnCost)).monospacedDigit()
-                                .help("Estimated spend across these twelve hours, from per-model list prices.")
-                        }
-                    }.font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
-                }.padding(.top, 2)
-            }
+                    }
+                    Spacer(minLength: 4)
+                    if !compact && cost > 0 { Text("~" + TokenFormat.usd(cost)).monospacedDigit() }
+                    Text("Last 12 hours")
+                }.font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }.padding(.top, 2)
+        } else if compact {
+            if agents.scannedAt == nil { quietLine("Looking for sessions…") }
+            else if agents.roots.isEmpty { quietLine("No coding agents found") }
+            else { quietLine(agents.processListAvailable ? "No token usage in the last 12 hours" : "Processes unavailable") }
         }
     }
 
@@ -229,7 +246,7 @@ private struct BurnChart: View {
     let burn: [HourBurn]
     let kinds: [AgentKind]
     let maxTokens: Double
-    static let height: CGFloat = 24
+    static let height: CGFloat = 44
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {

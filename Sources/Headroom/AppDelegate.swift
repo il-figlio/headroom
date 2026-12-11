@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentSize = PanelMetrics.size()
         PanelWidgets.shared.changed = { [weak self] in self?.resizePanels(); self?.monitor.widgetsChanged() }
         preferences.changed = { [weak self] in self?.resizePanels(); self?.monitor.limitsChanged() }
+        preferences.pinsChanged = { [weak self] in self?.resizePanels() }
         preferences.colorsChanged = { [weak self] in self?.updateIndicator() }
         preferences.claudeCodeReadingForgotten = { [weak self] in self?.monitor.dropClaudeCodeReading() }
         popover.contentViewController = NSHostingController(rootView: PanelView(monitor: monitor, close: { [weak self] in self?.closePanel() }))
@@ -88,6 +89,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
     @objc private func place() {
         closePanel(); notch?.dispose(); notch = nil
+        let dock = monitor.placement == .dock
+        NSApp.setActivationPolicy(dock ? .regular : .accessory)
+        if dock { status.isVisible = false; return }
         let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 && $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil }
         if monitor.placement.usesNotch(available: screen != nil), let screen {
             notch = NotchController(screen: screen, monitor: monitor)
@@ -102,12 +106,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func togglePanel() {
         if let notch { notch.openPinned(); return }
         if popover.isShown || fallback?.isVisible == true { closePanel(); return }
-        guard let button = status.button else { return }
         // No display attached (a headless Mac reopened with `open -a` or by
         // a login item): there is nowhere to show the panel.
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         monitor.setDetailed(true)
-        if let window = button.window, window.isVisible,
+        if monitor.placement != .dock, let button = status.button, let window = button.window, window.isVisible,
            NSScreen.screens.contains(where: { $0.frame.intersects(window.frame) }) {
             PanelMetrics.setScreen(window.screen ?? NSScreen.main)
             popover.contentSize = PanelMetrics.size()
@@ -117,10 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             // macOS can hide menu extras when the menu bar runs out of room.
             // Opening the app from Finder must still give access to its controls.
             PanelMetrics.setScreen(screen)
-            let size = PanelMetrics.size()
-            let frame = NSRect(x: screen.visibleFrame.maxX - size.width - 16,
-                               y: screen.visibleFrame.maxY - size.height - 16,
-                               width: size.width, height: size.height)
+            let frame = panelFrame(on: screen)
             let panel = NotchPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = true
             panel.level = .popUpMenu; panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false
@@ -130,8 +130,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
     }
+    private func panelFrame(on screen: NSScreen) -> NSRect {
+        let size = PanelMetrics.size(), bounds = screen.visibleFrame
+        let dock = monitor.placement == .dock
+        return NSRect(x: dock ? bounds.midX - size.width / 2 : bounds.maxX - size.width - 16,
+                      y: dock ? bounds.minY + 12 : bounds.maxY - size.height - 12,
+                      width: size.width, height: size.height)
+    }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { togglePanel() }
+        guard monitor != nil else { return true }
+        if monitor.placement == .dock {
+            if let fallback { fallback.makeKeyAndOrderFront(nil) } else { togglePanel() }
+        } else if !flag { togglePanel() }
         return true
     }
     private func showHistory() {
@@ -203,10 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if notch == nil { PanelMetrics.setScreen(fallback?.screen ?? status.button?.window?.screen ?? NSScreen.main) }
         popover.contentSize = PanelMetrics.size()
         if let fallback, let screen = fallback.screen ?? NSScreen.main ?? NSScreen.screens.first {
-            let size = PanelMetrics.size()
-            fallback.setFrame(NSRect(x: screen.visibleFrame.maxX - size.width - 16,
-                                     y: screen.visibleFrame.maxY - size.height - 16,
-                                     width: size.width, height: size.height), display: true)
+            fallback.setFrame(panelFrame(on: screen), display: true)
         }
         notch?.refresh()
     }

@@ -94,6 +94,8 @@ final class MemoryMonitor: ObservableObject {
     /// refreshed or written back; the owning CLI does that itself. Empty, and
     /// never fetched, while `AppPreferences.limitsEnabled` is off.
     @Published private(set) var quotas: [QuotaReading] = []
+    @Published private(set) var refreshingLimits = false
+    private(set) var pace = QuotaPace()
     /// Non-nil while a consumer scan runs; shows progress for the storage view.
     @Published private(set) var consumerScanText: String?
     @Published private(set) var historyError: String?
@@ -253,6 +255,11 @@ final class MemoryMonitor: ObservableObject {
         schedule()
     }
     func refresh() { order = []; sample() }
+    func refreshLimits() {
+        guard !isPreview, AppPreferences.shared.limitsEnabled, !refreshingLimits else { return }
+        queue.async { [weak self] in self?.lastQuotaFetchAt = .distantPast }
+        sample()
+    }
     /// PanelWidgets changed. Turning Agents on scans on the very next sample;
     /// turning it off stops all agent work from the next sample on.
     func widgetsChanged() {
@@ -269,6 +276,7 @@ final class MemoryMonitor: ObservableObject {
     /// cache file; an in-flight poll's result is discarded on landing.
     func limitsChanged() {
         guard !isPreview else { return }
+        pace = QuotaPace()
         guard AppPreferences.shared.limitsEnabled else {
             quotas = []
             queue.async { [weak self] in self?.forgetQuotas() }
@@ -521,13 +529,13 @@ final class MemoryMonitor: ObservableObject {
     private func pollQuotas(now: Date) {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let present = !QuotaSources.credentialed(home: home).isEmpty
-        DispatchQueue.main.async { self.setQuotaSourcesPresent(present) }
+        DispatchQueue.main.async { self.refreshingLimits = present }
         guard present else {
             guard !quotasClearedForNoSignIn else { return }
             quotasClearedForNoSignIn = true
             // No poll is in flight (`shouldPoll`), so its save has already
             // run on this queue and nothing can land after this clean-up.
-            DispatchQueue.main.async { self.quotas = [] }
+            DispatchQueue.main.async { self.quotas = []; self.pace = QuotaPace() }
             forgetQuotas()
             return
         }
@@ -557,11 +565,12 @@ final class MemoryMonitor: ObservableObject {
                 if AppPreferences.shared.limitsEnabled {
                     if stillPresent {
                         let fresh = QuotaMerge.merge(previous: self.quotas, fresh: readings)
+                        self.pace.record(fresh)
                         self.quotas = fresh
                         merged = fresh
                     } else {
                         self.quotas = []
-                        self.setQuotaSourcesPresent(false)
+                        self.pace = QuotaPace()
                     }
                 }
                 let signInsGone = !stillPresent
@@ -584,12 +593,6 @@ final class MemoryMonitor: ObservableObject {
         let id = QuotaSources.claudeCodeReadingID
         quotas.removeAll { $0.id == id }
         queue.async { [weak self] in self?.savedQuotaCaches.forEach { QuotaCache.drop([id], at: $0) } }
-    }
-    /// Main thread. Hosts resize to fit (or drop) the Limits card.
-    private func setQuotaSourcesPresent(_ present: Bool) {
-        guard PanelMetrics.quotaSourcesPresent != present else { return }
-        PanelMetrics.quotaSourcesPresent = present
-        PanelWidgets.shared.changed?()
     }
     /// Queue-confined. Limits is off or no sign-in is left: delete the cached
     /// readings and drop what the sources hold in memory (cached token, last
@@ -627,6 +630,7 @@ final class MemoryMonitor: ObservableObject {
     /// put back in the sources' memory is forgotten again. With no sign-in
     /// left, the next sample looks for one again instead of in 15 minutes.
     private func quotaFetchFinished(_ merged: [QuotaReading]?, signInsGone: Bool) {
+        refreshingLimits = false
         queue.async { [weak self] in
             guard let self else { return }
             if let merged { QuotaCache.save(merged, to: Self.quotaCacheURL) } else { self.forgetQuotas() }

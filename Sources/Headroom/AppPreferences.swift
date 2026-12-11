@@ -11,6 +11,16 @@ final class AppPreferences: ObservableObject {
     /// alike), no CLI runs, no quota request is made, and the monitor drops
     /// the cached token and deletes the cached readings.
     @Published private(set) var limitsEnabled: Bool
+    @Published private(set) var pinnedLimits: [String: [String]] = [:]
+    private static let pinsKey = "pinnedLimits"
+    var pinsChanged: (() -> Void)?
+
+    func pinLimits(_ labels: [String], for account: String) {
+        pinnedLimits[account] = labels.isEmpty ? nil : labels
+        if !ScreenshotExport.active { UserDefaults.standard.set(pinnedLimits, forKey: Self.pinsKey) }
+        pinsChanged?()
+    }
+
     /// Claude Code's Keychain sign-in was connected with Settings' Connect
     /// button; off until then. Only has an effect while Limits is on.
     @Published private(set) var claudeCodeConnected: Bool
@@ -38,6 +48,7 @@ final class AppPreferences: ObservableObject {
         // settle the same keys before opening the store in main.swift.
         let state = Onboarding.settle(defaults)
         limitsEnabled = state.limitsEnabled
+        pinnedLimits = defaults.dictionary(forKey: Self.pinsKey) as? [String: [String]] ?? [:]
         claudeCodeConnected = defaults.bool(forKey: QuotaSettings.claudeKeychainKey)
         showWelcome = state.showWelcome
         colorBlindColors = defaults.bool(forKey: Self.colorBlindKey)
@@ -53,6 +64,10 @@ final class AppPreferences: ObservableObject {
     func setLimitsEnabled(_ enabled: Bool) {
         guard enabled != limitsEnabled else { return }
         limitsEnabled = enabled
+        if !enabled {
+            pinnedLimits = [:]
+            if !ScreenshotExport.active { UserDefaults.standard.removeObject(forKey: Self.pinsKey) }
+        }
         if !ScreenshotExport.active { UserDefaults.standard.set(enabled, forKey: Onboarding.limitsKey) }
         syncQuotaSettings()
         changed?()

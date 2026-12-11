@@ -330,6 +330,13 @@ public extension QuotaReading {
     func mostConstrained(now: Date = Date()) -> QuotaWindow? {
         windows.filter { !$0.hasReset(now: now) }.max { $0.usedFraction < $1.usedFraction }
     }
+    /// Keep provider order. If the plan no longer reports any pinned window,
+    /// return to automatic selection without discarding the preference.
+    func monitorWindows(pinned: [String], now: Date) -> [QuotaWindow] {
+        let selected = windows.filter { pinned.contains($0.label) }
+        if !selected.isEmpty { return selected }
+        return mostConstrained(now: now).map { [$0] } ?? []
+    }
     /// Something worth showing besides an error line.
     internal var hasUsage: Bool { !windows.isEmpty || balance != nil }
 }

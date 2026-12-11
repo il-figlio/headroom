@@ -130,6 +130,15 @@ public struct HourBurn: Identifiable, Sendable, Equatable {
     public var tokens: [AgentKind: Int64] = [:]
     public var cost: [AgentKind: Double] = [:]
     public init(hour: Date) { self.hour = hour }
+
+    /// Stored hours are sparse. Leave gaps in the chart instead of moving old work into today.
+    public static func trailingTwelve(_ buckets: [HourBurn], now: Date) -> [HourBurn] {
+        let end = AgentScanner.hourBucket(now)
+        return (-11...0).map { offset in
+            let hour = end.addingTimeInterval(Double(offset) * 3600)
+            return buckets.first { $0.hour == hour } ?? HourBurn(hour: hour)
+        }
+    }
 }
 
 /// A detected agent installation root (may or may not have sessions).

@@ -7,6 +7,18 @@ import Testing
 /// day totals from hourly burn, and session retention. Synthetic transcripts
 /// in throwaway temp directories only.
 @Suite struct AgentAccountingChecks {
+    @Test func chartPreservesEmptyHoursAndExcludesOlderUsage() {
+        let end = Date(timeIntervalSince1970: 100 * 3600)
+        var old = HourBurn(hour: end.addingTimeInterval(-12 * 3600))
+        old.tokens[.claude] = 99
+        var recent = HourBurn(hour: end.addingTimeInterval(-2 * 3600))
+        recent.tokens[.claude] = 123
+        let chart = HourBurn.trailingTwelve([recent, old], now: end.addingTimeInterval(1200))
+        #expect(chart.count == 12)
+        #expect(chart.last?.hour == end)
+        #expect(chart.enumerated().filter { !$0.element.tokens.isEmpty }.map(\.offset) == [9])
+    }
+
     let now = Date(timeIntervalSince1970: 1_795_521_600) // 2026-11-24T12:00:00Z
     var utc: Calendar {
         var calendar = Calendar(identifier: .gregorian)

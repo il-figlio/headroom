@@ -11,6 +11,9 @@ download.
 ## [1.0.0]
 
 ### Added
+- Monitor opens from the notch, menu bar, or Dock. Click a card for details
+  or Apps for the searchable process list. In Settings → Limits, choose
+  which time windows and model allowances to show for each account.
 - Settings → Limits notices Claude Code, Codex, and Ante even when they
   aren't on the app's search path, by checking their usual install places
   and data folders. When Claude Code is installed but its sign-in can't be

@@ -51,6 +51,7 @@ import Testing
         #expect(Placement.automatic.usesNotch(available: true))
         #expect(Placement.notch.usesNotch(available: true))
         #expect(!Placement.menuBar.usesNotch(available: true))
+        #expect(!Placement.dock.usesNotch(available: true))
     }
     @Test func liveKernelReadAndOwnFootprint() throws {
         let memory = SystemMemory.read()

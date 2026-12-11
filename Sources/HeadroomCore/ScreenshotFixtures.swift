@@ -126,7 +126,7 @@ public struct ScreenshotFixtures {
         snapshot.todayCostUSD = 12.39; snapshot.unpricedTokensToday = 1_204_000
         snapshot.scannedAt = now
         agents = snapshot
-        let thisHour = Calendar.current.dateInterval(of: .hour, for: now)?.start ?? now
+        let thisHour = AgentScanner.hourBucket(now)
         agentBurn = (0..<12).map { offset in
             var bucket = HourBurn(hour: thisHour.addingTimeInterval(Double(offset - 11) * hour))
             let claude = Int64([0, 0, 120, 340, 610, 280, 90, 0, 450, 820, 760, 520][offset]) * 1_000

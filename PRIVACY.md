@@ -99,8 +99,10 @@ On new installs, Limits is off until you turn it on. While it is off,
 Headroom reads no sign-ins, runs no command-line tools, and makes no usage
 requests. It doesn't look for sign-ins either: Settings doesn't check
 whether a sign-in file or agent tool exists and doesn't list Ante
-account names. Turning Limits off forgets any token held in memory and
-deletes `quota-cache.json`. When Limits is on, Headroom shows your Codex
+account names. If you customize Monitor, Headroom saves the account and
+window labels you choose in local preferences. Turning Limits off clears
+those choices, forgets any token held in memory and deletes `quota-cache.json`.
+When Limits is on, Headroom shows your Codex
 and Claude plan usage by reusing sign-ins that are already on your Mac. It
 never asks for a password, never creates a sign-in of its own, and never
 refreshes, rotates, writes, or copies a provider's token.

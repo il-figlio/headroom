@@ -2,64 +2,24 @@ import AppKit
 import SwiftUI
 import HeadroomCore
 
-/// The popover, notch expansion, and fallback panel share one size. Height
-/// follows the visible widgets — hiding a card hands its space to the app
-/// list, which is the only flexible region. Card heights are pt estimates
-/// measured against the rendered panel; overestimates land in the list
-/// (minHeight) instead of clipping the footer.
 enum PanelMetrics {
-    /// Main-thread mirror of the queue's last sign-in check; see MemoryMonitor.pollQuotas.
-    static var quotaSourcesPresent = false
     static let width: CGFloat = 400
-    /// Default cap; the panel only grows past it when the visible cards
-    /// plus the minimum app list need more and the screen has room.
-    static let defaultMaxHeight: CGFloat = 780
-    /// Gap kept between the panel and the screen's visible edges.
     static let screenMargin: CGFloat = 24
-    /// About three app rows; the search field lives in `appsHeader`.
-    static let listMinimum: CGFloat = 150
-    /// Hosts call this with their screen before sizing; the limit lives on
-    /// `PanelWidgets` so the SwiftUI side re-renders when it changes.
     static func setScreen(_ screen: NSScreen?) {
         PanelWidgets.shared.setScreenLimit(screen.map { $0.visibleFrame.height - screenMargin })
     }
-    private static let header: CGFloat = 58
-    private static let dock: CGFloat = 48
-    /// Memory and disk share one row of half-width tiles — one height.
-    private static let tilesRow: CGFloat = 140
-    /// Header, up to three live-session rows, compact burn chart.
-    private static let agentsCard: CGFloat = 190
-    /// Three collapsed accounts (one row each) with padding; expanding an
-    /// account scrolls inside the cards region.
-    private static let quotaCard: CGFloat = 196
-    private static let appsHeader: CGFloat = 80
-    private static let footer: CGFloat = 46
-    private static let listFloor: CGFloat = 220
-
-    /// Fits the cards plus a comfortable list within 780; past that, grows
-    /// toward the screen limit to keep cards + a three-row list visible.
-    /// Only beyond the screen limit does the cards area scroll.
     static func size() -> NSSize {
-        let cards = widgetsHeight()
-        let comfortable = header + appsHeader + footer + listFloor + cards
-        if comfortable <= defaultMaxHeight { return NSSize(width: width, height: comfortable) }
-        let needed = header + appsHeader + footer + listMinimum + cards
-        let limit = max(defaultMaxHeight, PanelWidgets.shared.screenLimit ?? defaultMaxHeight)
-        return NSSize(width: width, height: max(defaultMaxHeight, min(needed, limit)))
-    }
-
-    private static func widgetsHeight() -> CGFloat {
         let widgets = PanelWidgets.shared
-        var height: CGFloat = 0
-        if widgets.isVisible(.favorites), !FavoritesStore.shared.items.isEmpty { height += dock }
-        if widgets.isVisible(.memory) || widgets.isVisible(.disk) { height += tilesRow }
-        if widgets.isVisible(.agents) { height += agentsCard }
-        // Only costs height when Limits is on and a sign-in was found. The
-        // sampling queue does that check (files and Keychain) and publishes
-        // the answer, so sizing never touches the disk or Keychain on main.
-        if widgets.isVisible(.quota), AppPreferences.shared.limitsEnabled,
-           ScreenshotExport.active || quotaSourcesPresent { height += quotaCard }
-        return height
+        var height: CGFloat = 108
+        if widgets.isVisible(.favorites), !FavoritesStore.shared.items.isEmpty { height += 48 }
+        if widgets.isVisible(.memory) || widgets.isVisible(.disk) { height += 150 }
+        if widgets.isVisible(.agents) { height += 134 }
+        if widgets.isVisible(.quota), AppPreferences.shared.limitsEnabled {
+            let extraRows = AppPreferences.shared.pinnedLimits.values.reduce(0) { $0 + max(0, $1.count - 1) }
+            height += 158 + CGFloat(extraRows) * 28
+        }
+        // Keep enough space to navigate details even with only one visible card.
+        return NSSize(width: width, height: min(max(332, height), widgets.screenLimit ?? 780))
     }
 }
 
@@ -69,12 +29,10 @@ struct PanelView: View {
     @ObservedObject private var preferences = AppPreferences.shared
     var close: () -> Void
     var isNotch = false
+    var pin: () -> Void = {}
+    enum Page: String, CaseIterable { case memory, disk, agents, limits, apps }
+    @State var page: Page? = nil
     @State private var search = ""
-    @State private var memoryHover = false
-    /// Natural height of the cards stack; nil until first measured. A
-    /// measured 0 (only card visible has nothing to show) is a real height.
-    @State private var cardsHeight: CGFloat?
-    @State private var diskHover = false
 
     private var filteredApps: [AppMemory] {
         monitor.apps.filter { search.isEmpty || $0.app.name.localizedCaseInsensitiveContains(search) }
@@ -84,10 +42,14 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                BrandIcon(size: 24)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Headroom").font(.system(size: 13, weight: .semibold))
-                    Text(AppBrand.version).font(.system(size: 9)).foregroundStyle(.secondary)
+                if let page {
+                    Button { self.page = nil; search = "" } label: {
+                        Label("Monitor", systemImage: "chevron.left").frame(height: 28)
+                    }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    Text(page.rawValue.capitalized).fontWeight(.semibold)
+                } else {
+                    BrandIcon(size: 26)
+                    Text("Headroom").font(.system(size: 14, weight: .semibold))
                 }
                 Spacer()
                 Menu {
@@ -123,39 +85,153 @@ struct PanelView: View {
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 24, height: 24) }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Close panel")
                     .accessibilityLabel("Close panel")
-            }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 18)
-
-            if widgets.isVisible(.favorites) { FavoritesDock().contextMenu { hideButton(.favorites) } }
-
-            // Memory + disk are compact tiles that always render fully;
-            // only the agents card scrolls when the budget runs out.
-            HStack(spacing: 8) {
-                if widgets.isVisible(.memory) { memoryTile.contextMenu { hideButton(.memory) } }
-                if monitor.disk.valid && widgets.isVisible(.disk) { diskTile.contextMenu { hideButton(.disk) } }
-            }.padding(.horizontal, 16)
-
-            if widgets.isVisible(.quota) || widgets.isVisible(.agents) {
+            }.padding(.horizontal, 16).frame(height: 54)
+            if page == .apps {
+                appList
+            } else {
                 ScrollView {
-                    VStack(spacing: 0) {
-                        if widgets.isVisible(.quota) {
-                            QuotaCard(monitor: monitor, isNotch: isNotch).contextMenu { hideButton(.quota) }
-                        }
-                        if widgets.isVisible(.agents) {
-                            AgentsCard(monitor: monitor, isNotch: isNotch).contextMenu { hideButton(.agents) }
-                        }
-                    }.background(GeometryReader { geo in
-                        Color.clear.preference(key: CardsHeightKey.self, value: geo.size.height)
-                    })
-                }.scrollIndicators(.automatic)
-                    // Cards take their natural height first; the app list
-                    // (min 200) absorbs the rest, and cards scroll only when
-                    // the panel cap leaves too little room. Cards that render
-                    // nothing (Limits with no readings) take no space.
-                    .frame(maxHeight: cardsHeight ?? .infinity)
-                    .layoutPriority(1)
-                    .onPreferenceChange(CardsHeightKey.self) { cardsHeight = $0 }
+                    if let page {
+                        details(page)
+                    } else {
+                        overview
+                    }
+                }.id(page)
             }
+        }
+        .frame(width: PanelMetrics.width, height: PanelMetrics.size().height, alignment: .top)
+        .id(preferences.colorBlindColors)
+        .background(isNotch ? Color(white: 0.055) : Color(nsColor: .windowBackgroundColor))
+        .preferredColorScheme(isNotch ? .dark : nil)
+        .onDisappear { page = nil; search = "" }
+        .onChange(of: widgets.visible) { _ in page = nil }
+        .onChange(of: preferences.limitsEnabled) { _ in page = nil }
+        .onExitCommand(perform: close)
+    }
 
+    private func show(_ target: Page) { pin(); page = target }
+
+    private var overview: some View {
+        VStack(spacing: 9) {
+            if widgets.isVisible(.favorites) { FavoritesDock().contextMenu { hideButton(.favorites) } }
+            HStack(spacing: 8) {
+                if widgets.isVisible(.memory) { metric(.memory).contextMenu { hideButton(.memory) } }
+                if widgets.isVisible(.disk) { metric(.disk).contextMenu { hideButton(.disk) } }
+            }
+            if widgets.isVisible(.agents) {
+                Button { show(.agents) } label: {
+                    AgentsCard(monitor: monitor, isNotch: isNotch, compact: true)
+                }.buttonStyle(.plain).contextMenu { hideButton(.agents) }
+            }
+            if widgets.isVisible(.quota), preferences.limitsEnabled {
+                Button { show(.limits) } label: {
+                    QuotaSummary(monitor: monitor).monitorTile()
+                }.buttonStyle(.plain).contextMenu { hideButton(.quota) }
+            }
+            Button { show(.apps) } label: {
+                HStack {
+                    Label("Apps", systemImage: "square.grid.2x2")
+                    Spacer()
+                    if let largest = monitor.apps.max(by: { ($0.bytes ?? 0) < ($1.bytes ?? 0) }), let bytes = largest.bytes {
+                        Text("\(largest.app.name) · \(MemoryFormat.string(bytes))").foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }.font(.system(size: 12)).padding(.horizontal, 4).frame(height: 32).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }.padding(.horizontal, 14).padding(.bottom, 8)
+    }
+
+    private func metric(_ target: Page) -> some View {
+        let memory = target == .memory
+        let valid = memory ? monitor.memory.valid : monitor.disk.valid
+        let status = memory ? monitor.memory.pressure.title : monitor.disk.urgency.title
+        let color = memory ? monitor.memory.pressure.color : monitor.disk.urgency.color
+        return Button { show(target) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label(memory ? "Memory" : "Disk free", systemImage: memory ? "memorychip" : "internaldrive")
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }.font(.system(size: 12, weight: .medium))
+                Text(valid ? MemoryFormat.compact(memory ? monitor.memory.used : monitor.disk.free) : "—")
+                    .font(.system(size: 23, weight: .semibold, design: .rounded)).monospacedDigit()
+                graph(memory).frame(height: 32)
+                HStack(spacing: 5) {
+                    Circle().frame(width: 6, height: 6)
+                    Text(valid ? status : "Unavailable")
+                }.font(.system(size: 11)).foregroundStyle(Color(nsColor: valid ? color : .secondaryLabelColor))
+            }.monitorTile()
+        }.buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func graph(_ memory: Bool) -> some View {
+        let values = memory ? monitor.trends.points.map(\.usedGB) : monitor.trends.diskPoints.map(\.freeGB)
+        if values.count > 1 {
+            Sparkline(values: values, color: .primary.opacity(0.84)).accessibilityHidden(true)
+        } else {
+            Text(monitor.historyEnabled ? "Collecting history…" : "History paused").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func details(_ page: Page) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch page {
+            case .limits:
+                if monitor.quotas.isEmpty {
+                    Text("No plan readings yet. Check your sign-ins in Settings.").padding(.horizontal, 16)
+                } else {
+                    QuotaCard(monitor: monitor, isNotch: isNotch).environment(\.quotaExpandedByDefault, true)
+                }
+                HStack {
+                    Button("Limits settings…") { monitor.showSettings?(.limits) }
+                    Spacer()
+                    if monitor.refreshingLimits { ProgressView().controlSize(.small) }
+                    Button("Refresh") { monitor.refreshLimits() }.disabled(monitor.refreshingLimits)
+                }.padding(.horizontal, 16)
+            case .agents:
+                AgentsCard(monitor: monitor, isNotch: isNotch)
+                Text("Activity comes from local sessions. It doesn’t measure the allowance left on your plan.")
+                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16)
+            case .disk, .memory:
+                resourceDetails(memory: page == .memory).padding(.horizontal, 16)
+            case .apps: EmptyView()
+            }
+            Button("Trends & advice") { monitor.showHistory?() }.padding(.horizontal, 16)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 16)
+    }
+
+    private func resourceDetails(memory: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if memory ? monitor.memory.valid : monitor.disk.valid {
+                Text(MemoryFormat.compact(memory ? monitor.memory.used : monitor.disk.free) + (memory ? " used" : " free"))
+                    .font(.system(size: 24, weight: .semibold, design: .rounded))
+                Text(memory ? "\(monitor.memory.pressure.title) pressure · \(MemoryFormat.compact(monitor.memory.total)) installed" : "\(MemoryFormat.compact(monitor.disk.used)) used of \(MemoryFormat.compact(monitor.disk.total))")
+                    .foregroundStyle(.secondary)
+            } else { Text("Reading unavailable") }
+            graph(memory).frame(height: 80)
+            Text(memory ? "Memory used · Last 24 hours" : "Disk free · Last 24 hours").font(.caption).foregroundStyle(.secondary)
+            Divider()
+            if memory {
+                if monitor.memory.valid {
+                    LabeledContent("Swap", value: MemoryFormat.string(monitor.memory.swap))
+                    LabeledContent("Compressed", value: MemoryFormat.string(monitor.memory.compressed))
+                }
+                Text("Largest apps").font(.headline)
+                ForEach(monitor.apps.sorted { ($0.bytes ?? 0) > ($1.bytes ?? 0) }.prefix(3)) { app in
+                    LabeledContent(app.app.name, value: app.bytes.map(MemoryFormat.string) ?? "—")
+                }
+                Button("View all apps") { show(.apps) }
+            } else if monitor.disk.valid {
+                LabeledContent("Purgeable", value: MemoryFormat.string(monitor.disk.purgeable))
+                if let rate = monitor.trends.diskRateGBPerDay, rate > 0.1 {
+                    LabeledContent("Filling at", value: MemoryFormat.perDay(gb: rate))
+                }
+                Text("macOS can reclaim purgeable space when needed.").font(.caption).foregroundStyle(.secondary)
+            }
+        }.monitorTile()
+    }
+
+    private var appList: some View {
+        VStack(spacing: 0) {
             HStack {
                 Text("APPS").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(.secondary)
                 Spacer()
@@ -177,7 +253,7 @@ struct PanelView: View {
                     else if filteredApps.isEmpty { Text(search.isEmpty ? "No apps to show" : "No matching apps").foregroundStyle(.secondary).frame(height: 150) }
                     else { ForEach(filteredApps) { row in AppRow(row: row, maxBytes: maxAppBytes, monitor: monitor) } }
                 }.padding(.horizontal, 10)
-            }.frame(minHeight: PanelMetrics.listMinimum, maxHeight: .infinity)
+            }.frame(maxHeight: .infinity)
 
             if let message = monitor.message {
                 Text(message).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3)
@@ -190,86 +266,18 @@ struct PanelView: View {
                 Button("Trends & advice") { monitor.showHistory?() }.buttonStyle(.plain).font(.system(size: 10))
             }.padding(.horizontal, 20).padding(.vertical, 13)
         }
-        .frame(width: PanelMetrics.width, height: PanelMetrics.size().height, alignment: .top)
-        // Rebuilds the cards so every colour follows the palette switch.
-        .id(preferences.colorBlindColors)
-        .background(isNotch ? Color(red: 0.045, green: 0.045, blue: 0.05) : Color(nsColor: .windowBackgroundColor))
-        .preferredColorScheme(isNotch ? .dark : nil)
-        .onExitCommand(perform: close)
     }
     private func hideButton(_ widget: PanelWidgets.Widget) -> some View {
         Button("Hide \(widget.title)") { widgets.toggle(widget) }
     }
-
-    /// Half-width memory tile: label, state, number, sparkline, meter bar,
-    /// swap/compressed footnote — always fully visible in the tiles row.
-    private var memoryTile: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("MEMORY").font(.system(size: 9, weight: .semibold)).tracking(1).foregroundStyle(.secondary)
-            HStack(spacing: 6) {
-                Circle().fill(Color(nsColor: monitor.memory.pressure.color)).frame(width: 7, height: 7)
-                Text(monitor.memory.pressure.title).font(.system(size: 17, weight: .medium, design: .rounded))
-                    .foregroundStyle(Color(nsColor: monitor.memory.pressure.color))
-            }
-            Text(monitor.memory.valid
-                 ? "\(String(format: "%.1f", Double(monitor.memory.used) / 1_073_741_824)) / \(MemoryFormat.compact(monitor.memory.total))"
-                 : "—")
-                .font(.system(size: 10)).foregroundStyle(.secondary).monospacedDigit()
-            Sparkline(values: monitor.trends.points.map(\.usedGB), color: Color(nsColor: monitor.memory.pressure.color))
-                .frame(height: 20)
-                .accessibilityLabel("Memory used over the last 24 hours")
-            MeterBar(fraction: monitor.memory.fraction,
-                     color: Color(nsColor: monitor.memory.pressure.color),
-                     accessibilityLabel: "Memory used")
-                .accessibilityHint("The shaded end of the bar starts near physical limits, where swap and compression work harder.")
-            Text("Swap \(MemoryFormat.string(monitor.memory.swap)) · Comp \(MemoryFormat.string(monitor.memory.compressed))")
-                .font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
-                .minimumScaleFactor(0.75)
-        }.padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(isNotch ? 0.055 + (memoryHover ? 0.03 : 0) : 0.035 + (memoryHover ? 0.025 : 0))))
-            .trackHover($memoryHover)
-    }
-
-    /// Half-width disk tile, mirror of the memory tile.
-    private var diskTile: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("DISK").font(.system(size: 9, weight: .semibold)).tracking(1).foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Circle().fill(Color(nsColor: monitor.disk.urgency.color)).frame(width: 7, height: 7)
-                Text(MemoryFormat.compact(monitor.disk.free)).font(.system(size: 17, weight: .medium, design: .rounded)).monospacedDigit()
-                Text("free").font(.system(size: 10)).foregroundStyle(.secondary)
-            }
-            Text("\(Int(monitor.disk.usedFraction * 100))% of \(MemoryFormat.compact(monitor.disk.total)) used")
-                .font(.system(size: 10)).foregroundStyle(.secondary).monospacedDigit()
-            Sparkline(values: monitor.trends.diskPoints.map(\.freeGB), color: Color(nsColor: monitor.disk.urgency.color))
-                .frame(height: 20)
-                .accessibilityLabel("Free disk space over the last 24 hours")
-            MeterBar(fraction: monitor.disk.usedFraction,
-                     color: Color(nsColor: monitor.disk.urgency.color),
-                     attention: 0.9, ticks: [0.95], accessibilityLabel: "Disk used")
-                .accessibilityHint("The shaded zone starts at 90% full; the tick at 95% is critical.")
-            Text(diskFootnote)
-                .font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
-        }.padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(isNotch ? 0.055 + (diskHover ? 0.03 : 0) : 0.035 + (diskHover ? 0.025 : 0))))
-            .trackHover($diskHover)
-    }
-
-    /// Compact disk footnote: fill rate when known, else purgeable.
-    private var diskFootnote: String {
-        if let rate = monitor.trends.diskRateGBPerDay, rate > 0.1 {
-            return "−\(MemoryFormat.perDay(gb: rate))" + (monitor.disk.purgeable > 0 ? " · \(MemoryFormat.string(monitor.disk.purgeable)) purgeable" : "")
-        }
-        return monitor.disk.purgeable > 0 ? "\(MemoryFormat.string(monitor.disk.purgeable)) purgeable" : " "
-    }
 }
 
-private struct CardsHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat? = nil
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
-        if let next = nextValue() { value = max(value ?? 0, next) }
+extension View {
+    func monitorTile() -> some View {
+        padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 13).fill(Color.primary.opacity(0.055)))
+            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.primary.opacity(0.08)))
+            .contentShape(Rectangle())
     }
 }
 

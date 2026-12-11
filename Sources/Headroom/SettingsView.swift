@@ -47,7 +47,7 @@ struct SettingsView: View {
             Group {
                 switch router.tab {
                 case .general: GeneralSettings(monitor: monitor, showAbout: showAbout)
-                case .limits: LimitsSettings()
+                case .limits: LimitsSettings(monitor: monitor)
                 case .history: HistorySettings(monitor: monitor)
                 case .updates: UpdateSettings(monitor: monitor, updater: monitor.updater)
                 }
@@ -109,7 +109,7 @@ private struct GeneralSettings: View {
                 }
                 Toggle("Open at login", isOn: Binding(get: { monitor.loginEnabled }, set: { _ in monitor.toggleLogin() }))
             } footer: {
-                Caption("Automatic uses the notch on screens that have one, and the menu bar otherwise.")
+                Caption("Automatic uses the notch when available, otherwise the menu bar. Dock opens Monitor when you click Headroom’s app icon.")
             }
             Section {
                 Toggle("Memory", isOn: widgets.widgetBinding(.memory))
@@ -143,6 +143,7 @@ private struct GeneralSettings: View {
 }
 
 private struct LimitsSettings: View {
+    @ObservedObject var monitor: MemoryMonitor
     @ObservedObject var preferences = AppPreferences.shared
     @State private var detected: QuotaSources.Detected?
     @State private var installs: [AgentInstalls.Found] = []
@@ -159,6 +160,17 @@ private struct LimitsSettings: View {
                 }
             } footer: {
                 Caption("When on, Headroom reads the sign-ins these tools saved on this Mac and asks the providers how much of your plan is used. These usage endpoints are unofficial and may change or stop working. Headroom never shows, copies, refreshes or writes your tokens.")
+            }
+            if preferences.limitsEnabled, monitor.quotas.contains(where: { !$0.windows.isEmpty }) {
+                Section {
+                    ForEach(monitor.quotas.filter { !$0.windows.isEmpty }) { reading in
+                        windowPicker(reading)
+                    }
+                } header: {
+                    Text("Show in Monitor")
+                } footer: {
+                    Caption("Choose one or more limits per account. Automatic shows the highest percentage used. Click Limits in Monitor to see every window. Turning off Limits clears these choices.")
+                }
             }
             Section {
                 if !preferences.limitsEnabled {
@@ -198,6 +210,24 @@ private struct LimitsSettings: View {
         }.formStyle(.grouped)
             // Re-detect when either switch changes what may be checked.
             .task(id: [preferences.limitsEnabled, preferences.claudeCodeConnected]) { await detect() }
+    }
+
+    private func windowPicker(_ reading: QuotaReading) -> some View {
+        let labels = reading.windows.map(\.label)
+        let pins = labels.filter { preferences.pinnedLimits[reading.id]?.contains($0) == true }
+        return LabeledContent(QuotaDisplay.accountName(reading)) {
+            Menu {
+                Button("Automatic") { preferences.pinLimits([], for: reading.id) }
+                Divider()
+                ForEach(Array(labels.enumerated()), id: \.offset) { _, label in
+                    Toggle(label, isOn: Binding(get: { pins.contains(label) }, set: { on in
+                        preferences.pinLimits(on ? pins + [label] : pins.filter { $0 != label }, for: reading.id)
+                    }))
+                }
+            } label: {
+                Text(pins.isEmpty ? "Automatic" : pins.joined(separator: ", ")).lineLimit(1)
+            }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 205, alignment: .trailing)
+        }
     }
 
     /// Claude Code keeps its sign-in in the Keychain. Offered when Claude Code
