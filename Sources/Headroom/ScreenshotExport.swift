@@ -32,15 +32,21 @@ enum ScreenshotExport {
                    title: "Collapsed notch", to: directory.appendingPathComponent("notch-indicator-v2.png"))
         try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(),
                    title: "Menu bar panel", to: directory.appendingPathComponent("menubar-panel-v1.png"))
-        try render(PanelView(monitor: monitor, close: {}, page: .limits), size: PanelMetrics.size(),
+        try render(PanelView(monitor: monitor, close: {}, expanded: [.limits]), size: PanelMetrics.size(),
                    title: "Menu bar panel · Limits expanded", to: directory.appendingPathComponent("menubar-panel-limits-expanded.png"))
         try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(), scheme: .light,
                    title: "Menu bar panel · Light", to: directory.appendingPathComponent("menubar-panel-light.png"))
         PanelWidgets.shared.setForScreenshots([.memory, .disk, .quota, .agents])
-        for page in PanelView.Page.allCases {
-            try render(PanelView(monitor: monitor, close: {}, page: page), size: PanelMetrics.size(),
-                       title: "Monitor · \(page.rawValue.capitalized)", to: directory.appendingPathComponent("monitor-\(page.rawValue).png"))
+        for card in PanelView.Card.allCases {
+            try render(PanelView(monitor: monitor, close: {}, expanded: [card]), size: PanelMetrics.size(),
+                       title: "Monitor · \(card.rawValue.capitalized)", to: directory.appendingPathComponent("monitor-\(card.rawValue).png"))
         }
+        for pane in [MemoryMonitor.Pane.trends, .settings] {
+            monitor.pane = pane
+            try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(),
+                       title: "Monitor · \(pane.rawValue.capitalized)", to: directory.appendingPathComponent("monitor-\(pane.rawValue).png"))
+        }
+        monitor.pane = .monitor
         try render(NotchView(monitor: monitor, gap: 180, topHeight: 32, expanded: true, open: {}, close: {}),
                    size: NSSize(width: 400, height: PanelMetrics.size().height + 32),
                    title: "Notch panel · Agents on", to: directory.appendingPathComponent("notch-panel-agents.png"))

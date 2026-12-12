@@ -24,8 +24,9 @@ enum TokenFormat {
 /// burn chart. Opt-in widget — scanning only matters while it's visible.
 struct AgentsCard: View {
     @ObservedObject var monitor: MemoryMonitor
-    var isNotch = false
-    var compact = false
+    let expanded: Bool
+    let toggle: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showBreakdown = false
 
     private var agents: AgentSnapshot { monitor.agents }
@@ -59,32 +60,34 @@ struct AgentsCard: View {
     }
 
     var body: some View {
-        if compact {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    Label("Agents", systemImage: "terminal").fontWeight(.semibold)
-                    Spacer()
-                    if agents.scannedAt != nil, agents.processListAvailable {
-                        Text("\(agents.runningSummary.processes) running")
+        VStack(alignment: .leading, spacing: 9) {
+            Button(action: toggle) {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        Label("Agents", systemImage: "terminal").fontWeight(.semibold)
+                        Spacer()
+                        if agents.scannedAt != nil, agents.processListAvailable {
+                            Text("\(agents.runningSummary.processes) running")
+                        }
+                        if agents.attentionCount > 0 {
+                            Text("\(agents.attentionCount) to check").foregroundStyle(Color(nsColor: Palette.attention))
+                        }
+                        DisclosureChevron(expanded: expanded)
+                    }.font(.system(size: 12))
+                    usageChart
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            if expanded {
+                Divider()
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    VStack(alignment: .leading, spacing: 8) {
+                        header
+                        content(now: context.date)
+                        if showBreakdown { AgentsSection(monitor: monitor, compact: true) }
                     }
-                    if agents.attentionCount > 0 {
-                        Text("\(agents.attentionCount) to check").foregroundStyle(Color(nsColor: Palette.attention))
-                    }
-                    Image(systemName: "chevron.down").foregroundStyle(.secondary)
-                }.font(.system(size: 12))
-                usageChart
-            }.monitorTile()
-        } else {
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-                VStack(alignment: .leading, spacing: 8) {
-                    header
-                    content(now: context.date)
-                    if showBreakdown { AgentsSection(monitor: monitor, compact: true) }
-                }
-            }.padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(isNotch ? 0.055 : 0.035)))
-        }
+                }.transition(.opacity)
+            }
+        }.monitorTile()
     }
 
     private var header: some View {
@@ -94,8 +97,8 @@ struct AgentsCard: View {
                     .foregroundStyle(running.isEmpty ? .secondary : .primary)
             }
             Spacer(minLength: 4)
-            Button { showBreakdown.toggle() } label: {
-                HStack(spacing: 2) { Text("Details"); Image(systemName: showBreakdown ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)) }
+            Button { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showBreakdown.toggle() } } label: {
+                HStack(spacing: 2) { Text("Details"); DisclosureChevron(expanded: showBreakdown) }
             }
             .buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(.secondary)
             .accessibilityLabel(showBreakdown ? "Hide agent breakdown" : "Show agent breakdown")
@@ -117,7 +120,6 @@ struct AgentsCard: View {
                     }
                 }.padding(.horizontal, -6)
             }
-            usageChart
         }
     }
 
@@ -126,7 +128,6 @@ struct AgentsCard: View {
         let peak = burn.map { $0.tokens.values.reduce(0, +) }.max() ?? 0
         if peak > 0 {
             let kinds = AgentKind.allCases.filter { kind in burn.contains { ($0.tokens[kind] ?? 0) > 0 } }
-            let cost = burn.reduce(0) { $0 + $1.cost.values.reduce(0, +) }
             VStack(alignment: .leading, spacing: 4) {
                 BurnChart(burn: burn, kinds: kinds, maxTokens: Double(peak))
                 HStack(spacing: 8) {
@@ -137,11 +138,10 @@ struct AgentsCard: View {
                         }
                     }
                     Spacer(minLength: 4)
-                    if !compact && cost > 0 { Text("~" + TokenFormat.usd(cost)).monospacedDigit() }
                     Text("Last 12 hours")
                 }.font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }.padding(.top, 2)
-        } else if compact {
+        } else {
             if agents.scannedAt == nil { quietLine("Looking for sessions…") }
             else if agents.roots.isEmpty { quietLine("No coding agents found") }
             else { quietLine(agents.processListAvailable ? "No token usage in the last 12 hours" : "Processes unavailable") }

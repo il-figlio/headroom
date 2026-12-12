@@ -11,8 +11,8 @@ download.
 ## [1.0.0]
 
 ### Added
-- Monitor opens from the notch, menu bar, or Dock. Cards expand in place,
-  and Trends and Settings share the panel. In Settings → Limits, choose
+- Monitor opens from the notch, menu bar, or Dock. Cards and individual
+  accounts expand independently above the app list. In Settings → Limits, choose
   which time windows and model allowances to show for each account.
 - Settings → Limits notices Claude Code, Codex, and Ante even when they
   aren't on the app's search path, by checking their usual install places
