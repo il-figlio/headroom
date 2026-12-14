@@ -88,30 +88,34 @@ struct PanelView: View {
                     .accessibilityLabel("Close panel")
             }.padding(.horizontal, 16).frame(height: 54)
             if monitor.pane != .monitor {
+                // The drawer replaces the whole area below the header, so the
+                // cards and the app list are never on screen with it: only one
+                // scroller is visible at a time.
                 VStack(spacing: 0) {
                     if monitor.pane == .settings {
                         SettingsView(monitor: monitor, router: monitor.settings, embedded: true)
                     } else {
                         HistoryView(monitor: monitor, compact: true)
                     }
-                    Divider()
                 }
-                .frame(height: min(300, PanelMetrics.size().height * 0.38)).clipped()
+                .frame(maxHeight: .infinity, alignment: .top)
+                .clipped()
                 .transition(.opacity)
+            } else {
+                ScrollView {
+                    overview.background(GeometryReader { geo in
+                        Color.clear.preference(key: CardsHeightKey.self, value: geo.size.height)
+                    })
+                }
+                .scrollIndicators(.hidden)
+                .frame(height: min(cardsHeight ?? .infinity, availableCardHeight))
+                .clipped()
+                .onPreferenceChange(CardsHeightKey.self) { height in
+                    guard let height else { return }
+                    withAnimation(cardsHeight == nil || reduceMotion ? nil : .easeInOut(duration: 0.18)) { cardsHeight = height }
+                }
+                appList
             }
-            ScrollView {
-                overview.background(GeometryReader { geo in
-                    Color.clear.preference(key: CardsHeightKey.self, value: geo.size.height)
-                })
-            }
-            .scrollIndicators(.hidden)
-            .frame(height: min(cardsHeight ?? .infinity, availableCardHeight))
-            .clipped()
-            .onPreferenceChange(CardsHeightKey.self) { height in
-                guard let height else { return }
-                withAnimation(cardsHeight == nil || reduceMotion ? nil : .easeInOut(duration: 0.18)) { cardsHeight = height }
-            }
-            appList
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: monitor.pane)
         .onChange(of: monitor.pane) { _ in pin() }
@@ -124,10 +128,10 @@ struct PanelView: View {
     }
 
     private var availableCardHeight: CGFloat {
+        // Only shown in the Monitor pane, where the drawer is closed.
         let height = PanelMetrics.size().height
-        let drawer = monitor.pane == .monitor ? 0 : min(300, height * 0.38)
         let apps = 80 + min(136, height * 0.16) + (monitor.message == nil ? 0 : 48)
-        return max(0, height - 54 - drawer - apps)
+        return max(0, height - 54 - apps)
     }
 
     private func toggle(_ card: Card) {

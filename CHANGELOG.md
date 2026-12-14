@@ -31,6 +31,9 @@ download.
   to the Okabe–Ito palette. Off by default.
 
 ### Changed
+- Opening Trends or Settings swaps the whole panel below the header for the
+  drawer instead of squeezing the cards and the app list under it, so only
+  one list scrolls at a time.
 - Colour now only says how a reading is doing: green, orange and red.
   Agents are told apart by name, their burn-chart bars are shades of grey,
   and plan-usage and app-memory bars stay grey until they need attention.
