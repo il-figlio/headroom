@@ -96,7 +96,7 @@ struct PanelView: View {
                     }
                     Divider()
                 }
-                .frame(height: min(330, PanelMetrics.size().height * 0.43)).clipped()
+                .frame(height: min(300, PanelMetrics.size().height * 0.38)).clipped()
                 .transition(.opacity)
             }
             ScrollView {
@@ -106,6 +106,7 @@ struct PanelView: View {
             }
             .scrollIndicators(.hidden)
             .frame(height: min(cardsHeight ?? .infinity, availableCardHeight))
+            .clipped()
             .onPreferenceChange(CardsHeightKey.self) { height in
                 guard let height else { return }
                 withAnimation(cardsHeight == nil || reduceMotion ? nil : .easeInOut(duration: 0.18)) { cardsHeight = height }
@@ -124,7 +125,7 @@ struct PanelView: View {
 
     private var availableCardHeight: CGFloat {
         let height = PanelMetrics.size().height
-        let drawer = monitor.pane == .monitor ? 0 : min(330, height * 0.43)
+        let drawer = monitor.pane == .monitor ? 0 : min(300, height * 0.38)
         let apps = 80 + min(136, height * 0.16) + (monitor.message == nil ? 0 : 48)
         return max(0, height - 54 - drawer - apps)
     }

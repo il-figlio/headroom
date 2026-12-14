@@ -10,6 +10,11 @@ download.
 
 ## [1.0.0]
 
+### Fixed
+- Opening Trends or Settings no longer lets the cards overlap the chart
+  while the panel animates, and the drawer keeps more room for the cards
+  on short displays like the MacBook Air.
+
 ### Added
 - Monitor opens from the notch, menu bar, or Dock. Cards and individual
   accounts expand independently above the app list. In Settings → Limits, choose
