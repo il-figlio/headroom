@@ -70,7 +70,7 @@ private struct TabButton: View {
                 Text(tab.title).font(.system(size: 11))
             }
             .frame(width: 72, height: 50)
-            .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .foregroundStyle(selected ? Color.primary : Palette.secondaryText)
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.10))

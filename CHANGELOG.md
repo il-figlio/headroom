@@ -11,6 +11,9 @@ download.
 ## [1.0.0]
 
 ### Fixed
+- Unselected Settings tab labels and the panel's close button now clear
+  the 4.5:1 text-contrast floor in light mode (5.01:1, up from 3.84:1);
+  dark mode is unchanged, and the active drawer disc stays as it was.
 - Opening Trends or Settings no longer lets the cards overlap the chart
   while the panel animates, and the drawer keeps more room for the cards
   on short displays like the MacBook Air.

@@ -84,7 +84,7 @@ struct PanelView: View {
                 } label: { Image(systemName: "ellipsis.circle").font(.system(size: 16)) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Headroom settings")
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 24, height: 24) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Close panel")
+                    .buttonStyle(.plain).foregroundStyle(Palette.secondaryText).help("Close panel")
                     .accessibilityLabel("Close panel")
             }.padding(.horizontal, 16).frame(height: 54)
             if monitor.pane != .monitor {

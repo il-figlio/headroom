@@ -29,4 +29,17 @@ enum Palette {
 
     /// Usage meters (plan limits, per-app memory) before they need attention.
     static var neutralMeter: NSColor { .secondaryLabelColor }
+
+    /// Secondary text that clears 4.5:1 in light mode. The system grey
+    /// (#767676 on the #ECECEC header) measures 3.84:1 under the text floor;
+    /// the owner decided to raise the unselected Settings tab labels and the
+    /// panel's × button to at least 4.5:1 and keep the drawer disc as is.
+    /// Dark mode already clears 4.5:1 (5.08:1), so it keeps the system grey.
+    static var secondaryText: Color {
+        Color(NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? .secondaryLabelColor
+                : NSColor(srgbRed: 100 / 255, green: 100 / 255, blue: 100 / 255, alpha: 1)
+        })
+    }
 }
