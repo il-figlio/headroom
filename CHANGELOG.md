@@ -8,6 +8,17 @@ download.
 
 ## [Unreleased]
 
+### Changed
+- The header shows persistent, directly selectable Monitor, Trends and
+  Settings tabs in one full-width segmented row below the title; the
+  active tab stays selected on repeat click, so Monitor is always one
+  click away.
+- The Limits card keeps usage, refresh and row expansion; the sliders
+  shortcut is gone and limit configuration lives in Settings.
+- The header brand mark and the app icon use the monochrome pulse design
+  from the cross-app design review; the menu-bar template glyph is
+  unchanged.
+
 ## [1.0.0]
 
 ### Fixed

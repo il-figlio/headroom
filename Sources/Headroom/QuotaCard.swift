@@ -6,7 +6,6 @@ struct QuotaCard: View {
     @ObservedObject var monitor: MemoryMonitor
     let expandAll: Bool
     let pin: () -> Void
-    let settings: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -20,8 +19,6 @@ struct QuotaCard: View {
                         Button { pin(); monitor.refreshLimits() } label: { Image(systemName: "arrow.clockwise") }
                             .accessibilityLabel("Refresh limits")
                     }
-                    Button(action: settings) { Image(systemName: "slider.horizontal.3") }
-                        .accessibilityLabel("Customize limits")
                 }.buttonStyle(.plain)
                 if monitor.quotas.isEmpty {
                     Text(monitor.refreshingLimits ? "Checking limits…" : "No readings yet · Check sign-ins")

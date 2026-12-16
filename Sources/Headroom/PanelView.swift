@@ -51,8 +51,6 @@ struct PanelView: View {
                 BrandIcon(size: 26)
                 Text("Headroom").font(.system(size: 14, weight: .semibold))
                 Spacer()
-                drawerButton(.trends, symbol: "chart.xyaxis.line")
-                drawerButton(.settings, symbol: "gearshape")
                 Menu {
                     Button("About Headroom") { settings(.about) }
                     Button("Settings") { monitor.pane = .settings }
@@ -87,6 +85,12 @@ struct PanelView: View {
                     .buttonStyle(.plain).foregroundStyle(Palette.secondaryText).help("Close panel")
                     .accessibilityLabel("Close panel")
             }.padding(.horizontal, 16).frame(height: 54)
+            // Persistent pane tabs, directly below the title: Monitor (the
+            // default), Trends and Settings. All three labels stay visible
+            // and each pane is always one click away; clicking the active
+            // tab keeps it selected.
+            paneTabs
+                .padding(.horizontal, 16).padding(.bottom, 12)
             if monitor.pane != .monitor {
                 // The drawer replaces the whole area below the header, so the
                 // cards and the app list are never on screen with it: only one
@@ -129,9 +133,11 @@ struct PanelView: View {
 
     private var availableCardHeight: CGFloat {
         // Only shown in the Monitor pane, where the drawer is closed.
+        // 54 pt header + 45 pt pane tabs row (27 pt segments in a 3 pt
+        // padded track, then a 12 pt gap).
         let height = PanelMetrics.size().height
         let apps = 80 + min(136, height * 0.16) + (monitor.message == nil ? 0 : 48)
-        return max(0, height - 54 - apps)
+        return max(0, height - 99 - apps)
     }
 
     private func toggle(_ card: Card) {
@@ -146,14 +152,48 @@ struct PanelView: View {
         monitor.pane = .settings
     }
 
-    private func drawerButton(_ pane: MemoryMonitor.Pane, symbol: String) -> some View {
-        let active = monitor.pane == pane
-        return Button { monitor.pane = active ? .monitor : pane } label: {
-            Image(systemName: symbol).frame(width: 28, height: 28)
-                .background(Circle().fill(Color.primary.opacity(active ? 0.12 : 0)))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(pane.rawValue.capitalized)
-            .accessibilityValue(active ? "Expanded" : "Collapsed")
+    /// The full-width segmented pane tabs, matching the reviewed layout:
+    /// a track slightly darker than the panel, and a selected segment that
+    /// stands out as a stronger fill with a crisp 1 px edge that keeps 3:1
+    /// or better against the track. Clicking the active tab keeps it and
+    /// the Settings subtab as they are.
+    private var paneTabs: some View {
+        HStack(spacing: 3) {
+            paneTab(.monitor, title: "Monitor", symbol: "memorychip")
+            paneTab(.trends, title: "Trends", symbol: "chart.xyaxis.line")
+            paneTab(.settings, title: "Settings", symbol: "gearshape")
+        }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Color.black.opacity(0.07)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("View")
+    }
+
+    private func paneTab(_ pane: MemoryMonitor.Pane, title: String, symbol: String) -> some View {
+        let selected = monitor.pane == pane
+        return Button { monitor.pane = pane } label: {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                Text(title)
+            }
+            .font(.system(size: 12, weight: selected ? .semibold : .medium))
+            .foregroundStyle(selected ? Color.primary : Palette.secondaryText)
+            .frame(maxWidth: .infinity, minHeight: 27)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.primary.opacity(0.22))
+                        .overlay(RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(Color.primary.opacity(0.50), lineWidth: 1))
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(selected ? "Selected" : "Not selected")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     private var overview: some View {
@@ -170,8 +210,10 @@ struct PanelView: View {
                     .contextMenu { hideButton(.agents) }
             }
             if widgets.isVisible(.quota), preferences.limitsEnabled {
-                QuotaCard(monitor: monitor, expandAll: expanded.contains(.limits), pin: pin,
-                          settings: { settings(.limits) }).monitorTile().contextMenu { hideButton(.quota) }
+                // Limit configuration lives in Settings; the card keeps
+                // usage, refresh and row expansion only.
+                QuotaCard(monitor: monitor, expandAll: expanded.contains(.limits), pin: pin)
+                    .monitorTile().contextMenu { hideButton(.quota) }
             }
         }.padding(.horizontal, 14).padding(.bottom, 8)
     }
