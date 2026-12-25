@@ -77,14 +77,30 @@ public struct AppMemory: Identifiable, Codable {
     public var id: Int32 { app.pid }
 }
 
+/// This user's processes that no app can be credited with. macOS runs web page
+/// (WebKit), virtual machine and other helpers outside the app that uses them,
+/// and public interfaces don't say whose they are.
+public struct UnattributedMemory: Codable, Equatable {
+    public let bytes: UInt64
+    public let processCount: Int
+    public let unreadableCount: Int
+}
+
 public enum AppGrouping {
+    /// What `group` leaves out.
+    public static func unattributed(apps: [AppIdentity], processes: [ProcessMemory]) -> UnattributedMemory {
+        let rest = owners(apps: apps, processes: processes)[nil] ?? []
+        return UnattributedMemory(bytes: rest.compactMap(\.footprint).reduce(0, +), processCount: rest.count,
+                                  unreadableCount: rest.filter { $0.footprint == nil }.count)
+    }
     /// Attribute descendants first. Bundle paths also catch reparented helpers.
     /// Every PID belongs to at most one visible app; standalone GUI apps own themselves.
-    public static func group(apps: [AppIdentity], processes: [ProcessMemory]) -> [AppMemory] {
+    /// Processes by the pid of the app they belong to; nil holds the rest.
+    private static func owners(apps: [AppIdentity], processes: [ProcessMemory]) -> [Int32?: [ProcessMemory]] {
         let roots = Set(apps.map(\.pid))
         let byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
         let paths = apps.filter { !$0.bundlePath.isEmpty }.sorted { $0.bundlePath.count > $1.bundlePath.count }
-        var groups: [Int32: [ProcessMemory]] = [:]
+        var groups: [Int32?: [ProcessMemory]] = [:]
         for process in processes {
             var cursor = process.pid
             var visited = Set<Int32>()
@@ -97,8 +113,13 @@ public enum AppGrouping {
             if owner == nil {
                 owner = paths.first(where: { process.path.hasPrefix($0.bundlePath + "/") })?.pid
             }
-            if let owner { groups[owner, default: []].append(process) }
+            groups[owner, default: []].append(process)
         }
+        return groups
+    }
+
+    public static func group(apps: [AppIdentity], processes: [ProcessMemory]) -> [AppMemory] {
+        let groups = owners(apps: apps, processes: processes)
         return apps.map { app in
             let members = groups[app.pid, default: []]
             let values = members.compactMap(\.footprint)

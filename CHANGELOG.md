@@ -18,6 +18,30 @@ download.
 - The header brand mark and the app icon use the monochrome pulse design
   from the cross-app design review; the menu-bar template glyph is
   unchanged.
+- **Memory used** now counts app, wired, and compressed memory without cached
+  files. The memory chart can show a step at the time of the update.
+- Opening the panel, which hovering over the notch also does, refreshes
+  Limits at most once a minute. The refresh button still works right away.
+- Added list prices for newer Claude and OpenAI models, and usage without a
+  known price is now shown next to every cost.
+
+### Added
+- The app list ends with **System and other**: memory of helpers, menu
+  bar apps, and background processes that can't be linked to an app, such as Safari's web
+  pages.
+
+### Fixed
+- Token totals were wrong after more than 2 MB of a transcript was waiting:
+  too high for Codex, too low for Claude. The backlog is now read in steps.
+- A damaged history database no longer stops recording for good. It is set
+  aside, never deleted, and a new one is started.
+- Disk scans no longer report growth when one of the two readings was
+  partial, and stopping during the last folder no longer saves the scan.
+- Pressure spikes shorter than the sampling interval are recorded.
+- An agent session is no longer matched to an unrelated program that merely
+  has the agent's name in an argument, or to an agent in another folder.
+- The Codex card notices a new sign-in without waiting an hour.
+- The uninstall steps in the README also remove caches and saved window state.
 
 ## [1.0.0]
 

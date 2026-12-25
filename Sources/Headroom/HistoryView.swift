@@ -23,6 +23,16 @@ struct HistoryView: View {
                 if let problem = monitor.historyProblem {
                     Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
+                if let notice = monitor.damagedHistoryNotice {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(notice, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Button("Show in Finder") { monitor.revealDamagedHistory() }
+                            Button("Dismiss") { monitor.dismissDamagedHistory() }
+                        }.controlSize(.small)
+                    }
+                }
                 HStack(spacing: compact ? 14 : 24) {
                     stat("Observed", "\(Int(monitor.trends.observedMinutes.rounded())) min")
                     stat("Under pressure", "\(Int(monitor.trends.pressuredMinutes.rounded())) min")

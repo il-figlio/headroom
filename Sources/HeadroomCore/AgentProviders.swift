@@ -366,7 +366,16 @@ public final class CodexProvider: AgentProvider {
                 // cached and reasoning tokens twice holds a larger total; it
                 // adds nothing until the real counter passes it, then takes
                 // the counter's values.
-                if u.total > session.tokens.total {
+                if event.counterIsBaseline {
+                    // Usage from before this session began is somewhere in
+                    // it; which hours it belongs to is unknown.
+                    event.counterIsBaseline = false
+                    if u.total > session.tokens.total {
+                        // Its cost is just as unknown, so the session's is partial.
+                        session.unpricedTokens += u.total - session.tokens.total
+                        session.tokens = u
+                    }
+                } else if u.total > session.tokens.total {
                     addUsage(u.excess(over: session.tokens), to: &session, event: &event)
                     session.tokens = u
                 }

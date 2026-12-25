@@ -5,6 +5,10 @@ import Foundation
 public struct SamplePlan: Equatable, Sendable {
     /// Write a history record (needs the app list).
     public var record: Bool
+    /// The pressure differs from the last one written and no record is due:
+    /// save the change by itself. If pressure is back to normal before the
+    /// next record, this is the only trace of the spike.
+    public var notePressure: Bool
     /// Enumerate running apps and their processes — a few hundred syscalls,
     /// so only when the panel shows them or a record needs them.
     public var enumerateApps: Bool
@@ -16,7 +20,8 @@ public struct SamplePlan: Equatable, Sendable {
     /// while Limits is off.
     public var pollLimits: Bool
 
-    public init(record: Bool, enumerateApps: Bool, scanAgents: Bool, measureFootprints: Bool, pollLimits: Bool = false) {
+    public init(record: Bool, notePressure: Bool = false, enumerateApps: Bool, scanAgents: Bool, measureFootprints: Bool, pollLimits: Bool = false) {
+        self.notePressure = notePressure
         self.record = record; self.enumerateApps = enumerateApps
         self.scanAgents = scanAgents; self.measureFootprints = measureFootprints
         self.pollLimits = pollLimits
@@ -29,8 +34,9 @@ public struct SamplePlan: Equatable, Sendable {
     public static let agentScanIntervalDetailed: TimeInterval = 15
 
     /// A clock that moved backwards counts as due rather than stalling
-    /// until it catches up.
-    public static func decide(now: Date, lastRecordedAt: Date, recordedPressure: Pressure, freshPressure: Pressure,
+    /// until it catches up. `notedPressure` is the last pressure written in
+    /// any form (nil: the recorded one).
+    public static func decide(now: Date, lastRecordedAt: Date, recordedPressure: Pressure, notedPressure: Pressure? = nil, freshPressure: Pressure,
                               historyEnabled: Bool, detailed: Bool, agentsVisible: Bool,
                               lastAgentScanAt: Date, limitsEnabled: Bool, lastLimitsPollAt: Date,
                               limitsPollInFlight: Bool) -> SamplePlan {
@@ -41,7 +47,8 @@ public struct SamplePlan: Equatable, Sendable {
         let sinceScan = now.timeIntervalSince(lastAgentScanAt)
         let scanInterval = detailed ? agentScanIntervalDetailed : agentScanInterval
         let scan = agentsVisible && (sinceScan < 0 || sinceScan >= scanInterval)
-        return SamplePlan(record: record, enumerateApps: detailed || record,
+        let note = historyEnabled && !record && freshPressure != .unknown && freshPressure != (notedPressure ?? recordedPressure)
+        return SamplePlan(record: record, notePressure: note, enumerateApps: detailed || record,
                           scanAgents: scan, measureFootprints: detailed && agentsVisible,
                           pollLimits: QuotaPolicy.shouldPoll(enabled: limitsEnabled, inFlight: limitsPollInFlight,
                                                              lastPollAt: lastLimitsPollAt, now: now))

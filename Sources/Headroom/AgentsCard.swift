@@ -2,23 +2,6 @@ import AppKit
 import SwiftUI
 import HeadroomCore
 
-/// Compact token/cost formatting shared by the agents views.
-enum TokenFormat {
-    static func compact(_ tokens: Int64) -> String {
-        switch tokens {
-        case ..<1_000: return "\(tokens)"
-        case ..<1_000_000: return String(format: "%.1fK", Double(tokens) / 1_000)
-        case ..<1_000_000_000: return String(format: "%.1fM", Double(tokens) / 1_000_000)
-        default: return String(format: "%.1fB", Double(tokens) / 1_000_000_000)
-        }
-    }
-    static func usd(_ value: Double) -> String {
-        if value <= 0 { return "$0.00" }
-        if value < 0.01 { return "<$0.01" }
-        return String(format: "$%.2f", value)
-    }
-}
-
 /// AGENTS card, capacity first: one row per session that's running (or
 /// needs attention) with its live memory footprint, then a compact 12-hour
 /// burn chart. Opt-in widget — scanning only matters while it's visible.
@@ -42,9 +25,7 @@ struct AgentsCard: View {
     private var lastActivity: Date? { agents.sessions.compactMap(\.lastEventAt).max() }
     /// Today is the local calendar day, counted from usage by the hour it
     /// happened in, not from the lifetime totals of today's sessions.
-    private var costToday: String {
-        agents.todayCostUSD.map { "~" + TokenFormat.usd($0) + " today" } ?? "\(TokenFormat.compact(agents.todayTokens)) tokens today"
-    }
+    private var costToday: String { agents.spendToday }
     /// Summed process-tree footprint over distinct processes (sessions
     /// sharing a pid count once); "≥" when some aren't measured yet.
     private var footprintText: String? {
@@ -83,6 +64,7 @@ struct AgentsCard: View {
                     VStack(alignment: .leading, spacing: 8) {
                         header
                         content(now: context.date)
+                        if agents.catchingUp { quietLine("Still reading transcripts; totals will rise") }
                         if showBreakdown { AgentsSection(monitor: monitor, compact: true) }
                     }
                 }.transition(.opacity)
@@ -93,7 +75,8 @@ struct AgentsCard: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if !agents.roots.isEmpty {
-                Text(summary).font(.system(size: 11, weight: .medium)).monospacedDigit().lineLimit(1)
+                Text(summary).font(.system(size: 11, weight: .medium)).monospacedDigit()
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(running.isEmpty ? .secondary : .primary)
             }
             Spacer(minLength: 4)
@@ -153,9 +136,9 @@ struct AgentsCard: View {
     }
 
     private func idleLine(now: Date) -> String {
+        // The spend and any unpriced tokens are in the line above.
         var parts = [agents.processListAvailable ? "Nothing running" : "Can't read the process list",
-                     "\(TokenFormat.compact(agents.todayTokens)) tokens"]
-        if let cost = agents.todayCostUSD { parts.append("~" + TokenFormat.usd(cost) + " today") }
+                     "\(TokenFormat.compact(agents.todayTokens)) tokens today"]
         if let lastActivity { parts.append("last active " + AgentTime.ago(lastActivity, now: now)) }
         return parts.joined(separator: " · ")
     }
@@ -303,7 +286,7 @@ struct BurnColumn: View {
         let parts = kinds.compactMap { kind -> String? in
             let tokens = bucket.tokens[kind] ?? 0
             guard tokens > 0 else { return nil }
-            let cost = bucket.cost[kind].map { $0 > 0 ? " · ~" + TokenFormat.usd($0) : "" } ?? ""
+            let cost = bucket.cost[kind].map { $0 > 0 ? " · ~" + TokenFormat.usd($0) : " · no known price" } ?? " · no known price"
             return "\(kind.title) \(TokenFormat.compact(tokens)) tokens" + cost
         }
         guard !parts.isEmpty else { return ["No tokens"] }

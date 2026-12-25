@@ -47,8 +47,11 @@ Releases are signed with a Developer ID and notarized by Apple.
 - **Disk:** free, purgeable, and total space and, once Headroom has several
   hours of history, the rate it's filling and an estimate of days until
   full.
-- **Apps:** each app's memory, including its helper processes, with
-  **Quit** (apps can ask you to save) and a confirmed **Force Quit**.
+- **Apps:** each app's memory, including the helper processes Headroom can
+  link to it, with **Quit** (apps can ask you to save) and a confirmed
+  **Force Quit**. macOS runs some helpers, such as Safari's web pages and
+  virtual machines, outside their app; those are totaled with menu bar apps and
+  background processes under **System and other**.
   Nothing is ever quit automatically.
 - **Limits:** Codex and Claude plan usage only, read through the providers'
   unofficial usage endpoints with sign-in files already on your Mac. It
@@ -112,8 +115,15 @@ installation in Settings → Updates, and check manually at any time.
 
    ```sh
    rm -rf ~/Library/Application\ Support/org.headroom.app
+   rm -rf ~/Library/Caches/org.headroom.app
+   rm -rf ~/Library/HTTPStorages/org.headroom.app
+   rm -rf ~/Library/Saved\ Application\ State/org.headroom.app.savedState
    defaults delete org.headroom.app
    ```
+
+   Some of these may not exist. The first one also holds your history
+   archives. With Homebrew, `brew uninstall --zap` with the cask's full name
+   moves the same files to the Trash.
 
 If you built Headroom from source with the default signing, the build also
 created a local code-signing keychain at

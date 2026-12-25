@@ -25,8 +25,9 @@ Image: `docs/scene-laptop.png` (notch) or `docs/scene-desktop.png` (menu bar).
 from the kernel, the same signal macOS uses, so "Elevated" means your Mac is
 actually working to find room, not just that RAM is full.
 
-**Quit the right app, safely.** Every app's memory includes its helper
-processes, so you see what Chrome or Xcode really costs. Quit lets the app
+**Quit the right app, safely.** An app's memory includes the
+helper processes Headroom can link to it, and the rest is shown as System
+and other. Quit lets the app
 ask you to save; Force Quit asks you first. Headroom never quits or deletes
 anything on its own.
 

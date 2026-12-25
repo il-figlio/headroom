@@ -4,7 +4,20 @@
 #include <sys/sysctl.h>
 #include <sys/resource.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
+
+// vm_statistics.h documents the inputs: internal_page_count is "# of pages that
+// are anonymous" (app memory, active or not; file cache is external_page_count),
+// purgeable pages can be reclaimed without swapping, and compressor_page_count is
+// what the compressor occupies. active + inactive + speculative equals anonymous +
+// file-backed, so wired pages aren't in the anonymous count and nothing is added twice.
+uint64_t ml_used_bytes(uint64_t anonymous, uint64_t purgeable, uint64_t wired, uint64_t compressor,
+                       uint64_t page, uint64_t total) {
+    uint64_t app = anonymous > purgeable ? anonymous - purgeable : 0;
+    uint64_t used = (app + wired + compressor) * page;
+    return used > total ? total : used;
+}
 
 ml_system_memory ml_read_system(void) {
     ml_system_memory result = {0};
@@ -17,10 +30,8 @@ ml_system_memory ml_read_system(void) {
     mach_port_deallocate(mach_task_self(), host);
     if (status != KERN_SUCCESS) return result;
     uint64_t page = (uint64_t)getpagesize();
-    // Exclude purgeable pages, which macOS can reclaim without swapping.
-    uint64_t active = vm.active_count > vm.purgeable_count ? vm.active_count - vm.purgeable_count : 0;
-    result.used = (active + vm.wire_count + vm.compressor_page_count) * page;
-    if (result.used > result.total) result.used = result.total;
+    result.used = ml_used_bytes(vm.internal_page_count, vm.purgeable_count, vm.wire_count,
+                                vm.compressor_page_count, page, result.total);
     result.compressed = (uint64_t)vm.compressor_page_count * page;
     struct xsw_usage swap = {0};
     size = sizeof(swap);
@@ -56,6 +67,15 @@ ml_process *ml_read_processes(size_t *count) {
     }
     free(pids);
     return result;
+}
+int32_t ml_process_path(int32_t pid, char *buffer, size_t size) {
+    int length = proc_pidpath(pid, buffer, (uint32_t)size);
+    return length > 0 ? length : 0;
+}
+int32_t ml_process_directory(int32_t pid, char *buffer, size_t size) {
+    struct proc_vnodepathinfo info = {0};
+    if (proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, sizeof(info)) != sizeof(info)) return 0;
+    return (int32_t)strlcpy(buffer, info.pvi_cdir.vip_path, size);
 }
 void ml_free_processes(ml_process *processes) { free(processes); }
 void ml_throttle_io(void) { setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_THROTTLE); }

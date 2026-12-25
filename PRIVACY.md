@@ -28,6 +28,11 @@ Headroom also writes a readable report, `log.md`, to the same folder and
 rewrites it from the current history. You can pause recording from the
 Trends window.
 
+**Damaged history.** If SQLite reports that the history database is damaged,
+Headroom moves it, unchanged, into a `Damaged` folder inside the data folder,
+tells you, and starts a new one. Like an archive, the old copy stays until
+you delete it.
+
 **Archives.** When you archive the history from the Trends window, Headroom
 saves a database snapshot and a copy of `log.md` in an `Archives` folder
 inside the data folder before resetting the active history. Headroom never
@@ -72,8 +77,10 @@ transcripts in these folders, if they exist: `~/.claude`, `~/.codex`,
   code, and tool output are not stored.
 - To tell which sessions are still running, Headroom reads the process list
   with `/bin/ps`, which includes each process's command line, and stops
-  waiting for it after a time limit. The list is used in memory to match
-  agents to their transcripts and isn't stored.
+  waiting for it after a time limit. For processes whose command line
+  mentions a coding agent, it also asks macOS for the program's path and
+  working folder. All of this is used in memory to match agents to their
+  transcripts and isn't stored.
 - Session metadata, the transcript file paths, and hourly token totals are
   stored in the local history database. Hourly totals older than 30 days
   are deleted, and a session's row (its project folder and transcript path
@@ -156,9 +163,11 @@ Details:
   The file is deleted when you turn Limits off, and also while Limits is on
   once no sign-in is left (you signed out of the tools); the Limits card
   is then cleared and anything held in memory is forgotten.
-- Polling happens about every 15 minutes and when you open the panel, and
-  stops while a provider asks Headroom to back off (rate limits are
-  honored).
+- Polling happens about every 15 minutes and when the panel opens, which
+  includes hovering over the notch. Opening it polls again only if at least
+  a minute has passed since the last poll; the card's refresh button polls
+  right away. Polling stops while a provider asks Headroom to back off (rate
+  limits are honored).
 - If no sign-in exists, Headroom makes no Limits requests.
 
 **These endpoints are unofficial.** They are the private, undocumented
@@ -210,7 +219,8 @@ labels the folders it couldn't read as partial.
 ## Removing your data
 
 Quit Headroom, then delete `~/Library/Application Support/org.headroom.app/` and run
-`defaults delete org.headroom.app`. See
+`defaults delete org.headroom.app`. macOS also keeps small cache and
+window-state files for the app. See
 [Uninstall](README.md#uninstall) for the full steps.
 
 ## Questions

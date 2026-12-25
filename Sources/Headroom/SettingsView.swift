@@ -357,6 +357,15 @@ private struct HistorySettings: View {
                     Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
             }
+            if let notice = monitor.damagedHistoryNotice {
+                Section {
+                    Label(notice, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    HStack {
+                        Button("Show in Finder") { monitor.revealDamagedHistory() }
+                        Button("Dismiss") { monitor.dismissDamagedHistory() }
+                    }
+                }
+            }
             Section {
                 row("Trends & recommendations", button: "Open") { monitor.pane = .trends }
                 row("Plain-text log (log.md)", button: "Open") { monitor.openLog() }

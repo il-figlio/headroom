@@ -138,4 +138,49 @@ import Testing
         #expect(result.snapshot.processListAvailable)
         #expect(result.snapshot.sessions.first?.health == .zombie)
     }
+
+    // MARK: Matching
+
+    @Test func onlyTheAgentItselfMatchesNotAFileWithItsName() {
+        for args in ["claude", "/opt/bin/claude --resume", "node /opt/bin/claude", "node --no-warnings /opt/bin/claude",
+                     "/bin/sh /opt/bin/claude", "-zsh /opt/bin/claude", "python3.12 /opt/bin/claude"] {
+            #expect(AgentProcess(pid: 1, args: args).runs("claude"), "\(args)")
+        }
+        for args in ["vim /home/me/claude", "less claude", "/bin/zsh -c claude", "node server.js claude", "tail -f claude", ""] {
+            #expect(!AgentProcess(pid: 1, args: args).runs("claude"), "\(args)")
+        }
+        #expect(AgentProcess(pid: 1, args: "renamed title", executable: "/opt/bin/claude").runs("claude"))
+    }
+
+    /// Two agents in two projects, launched without naming either.
+    @Test func sessionsMatchTheProcessWorkingInTheirFolder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-match-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func session(_ folder: String, _ cwd: String, ago: TimeInterval) throws {
+            let project = root.appendingPathComponent("projects/\(folder)")
+            try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+            try Data((#"{"type":"user","cwd":"\#(cwd)","timestamp":"\#(stamp(ago))"}"# + "\n").utf8)
+                .write(to: project.appendingPathComponent("s.jsonl"))
+        }
+        try session("-tmp-one", "/tmp/one", ago: 10)
+        try session("-tmp-two", "/tmp/two", ago: 20)
+        let scanner = AgentScanner(providers: [ClaudeCodeProvider(root: root.path)], roots: [(.claude, root.path)])
+        func pids(_ processes: [AgentProcess]) -> [String: Int32] {
+            Dictionary(uniqueKeysWithValues: scanner.scan(now: now, processes: processes).sessions.compactMap { s in s.pid.map { (s.projectDir, $0) } })
+        }
+        #expect(pids([.init(pid: 12, args: "claude", directory: "/private/tmp/two"),
+                      .init(pid: 11, args: "claude", directory: "/private/tmp/one")]) == ["/tmp/one": 11, "/tmp/two": 12])
+        #expect(pids([.init(pid: 13, args: "claude", directory: "/tmp/three")]).isEmpty, "known to be elsewhere")
+        #expect(pids([.init(pid: 14, args: "claude", directory: "/tmp/one/sub")]) == ["/tmp/one": 14])
+        #expect(pids([.init(pid: 15, args: "claude")]) == ["/tmp/one": 15], "unknown folder: the most recent session")
+    }
+
+    @Test func detailsComeFromTheRunningProcess() throws {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let own = AgentScanner.withDetails(AgentProcess(pid: pid, args: "claude"))
+        #expect(own.executable?.hasPrefix("/") == true)
+        #expect(AgentScanner.sameFolder(try #require(own.directory), FileManager.default.currentDirectoryPath))
+        let other = AgentScanner.withDetails(AgentProcess(pid: pid, args: "/sbin/launchd"))
+        #expect(other.executable == nil && other.directory == nil, "looked up only for possible agents")
+    }
 }

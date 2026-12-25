@@ -45,6 +45,17 @@ public enum QuotaPolicy {
     public static let interval: TimeInterval = 15 * 60
     /// A reading older than this is labeled with its last successful fetch time.
     public static let staleAfter: TimeInterval = 2 * interval
+    /// Opening the panel asks for fresh limits, but hovering over the notch
+    /// opens it too: these polls are never closer together than this. The
+    /// card's refresh button isn't held to it.
+    public static let minimumOpenInterval: TimeInterval = 60
+    /// The last-poll time to carry on with once the panel opens: "never", so
+    /// the next sample polls, unless a poll started less than
+    /// `minimumOpenInterval` ago. A clock that moved backwards counts as due.
+    public static func lastPollAfterOpening(_ lastPollAt: Date, now: Date) -> Date {
+        let elapsed = now.timeIntervalSince(lastPollAt)
+        return elapsed >= 0 && elapsed < minimumOpenInterval ? lastPollAt : .distantPast
+    }
     /// Whether to start a poll. With Limits off nothing quota-related runs:
     /// no credential checks (Settings doesn't look for sign-ins either), no
     /// CLI, no network, and nothing from earlier polls is kept (see

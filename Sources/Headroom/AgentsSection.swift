@@ -61,6 +61,10 @@ struct AgentsSection: View {
                     Text("At least \(TokenFormat.compact(agents.unpricedTokensToday)) of today's tokens have no known price — the estimate only covers models with known prices.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if agents.catchingUp {
+                    Text("Still reading older transcript data, a little with each scan. Totals will rise until it's done.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if !agents.processListAvailable {
                     Text("The process list couldn't be read, so which sessions are running, and their memory, is unknown.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -121,8 +125,8 @@ struct AgentsSection: View {
             Text(TokenFormat.compact(session.tokens.total))
                 .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
                 .help(tokenDetail(session))
-            if let cost = session.costUSD {
-                Text(TokenFormat.usd(cost))
+            if let spend = session.spend {
+                Text(spend)
                     .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
             }
             if session.toolTotal > 0 {

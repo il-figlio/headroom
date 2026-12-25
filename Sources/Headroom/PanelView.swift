@@ -277,7 +277,8 @@ struct PanelView: View {
             HStack {
                 Label("Apps", systemImage: "square.grid.2x2").font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Text("Helpers included").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text("With linked helpers").font(.system(size: 10)).foregroundStyle(.secondary)
+                    .help("Counts the helper processes Headroom can link to an app. The rest are under System and other.")
                 Button { monitor.refresh() } label: { Image(systemName: "arrow.clockwise").frame(width: 24, height: 24) }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Refresh and sort by memory")
                     .accessibilityLabel("Refresh and sort by memory")
@@ -294,6 +295,9 @@ struct PanelView: View {
                     if monitor.loading { ProgressView().controlSize(.small).padding() }
                     else if filteredApps.isEmpty { Text(search.isEmpty ? "No apps to show" : "No matching apps").foregroundStyle(.secondary).padding() }
                     else { ForEach(filteredApps) { row in AppRow(row: row, maxBytes: maxAppBytes, monitor: monitor) } }
+                    if !monitor.loading, search.isEmpty, let other = monitor.unattributed, other.processCount > 0 {
+                        UnattributedRow(memory: other)
+                    }
                 }.padding(.horizontal, 10)
             }.frame(minHeight: min(136, PanelMetrics.size().height * 0.16), maxHeight: .infinity)
 
@@ -325,6 +329,30 @@ extension View {
     }
 }
 
+/// Memory no app is credited with. Last in the list and without actions, so
+/// the app rows keep their places.
+struct UnattributedRow: View {
+    let memory: UnattributedMemory
+    private var amount: String {
+        memory.unreadableCount == memory.processCount ? "—" : (memory.unreadableCount > 0 ? "≥ " : "") + MemoryFormat.string(memory.bytes)
+    }
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "gearshape.2").font(.system(size: 15)).frame(width: 28, height: 28).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("System and other").font(.system(size: 12, weight: .medium))
+                Text("\(memory.processCount) processes not linked to an app above, such as menu bar apps and web page helpers")
+                    .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 2)
+            Text(amount).font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .help("Menu bar apps, background processes, and helpers that macOS runs outside the app they serve. Processes owned by macOS itself or other users aren't counted.")
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct AppRow: View {
     let row: AppMemory
     var maxBytes: UInt64
@@ -344,7 +372,7 @@ struct AppRow: View {
             Text((row.unreadableCount > 0 && row.bytes != nil ? "≥ " : "") + (row.bytes.map(MemoryFormat.string) ?? "—"))
                 .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
                 .accessibilityLabel(row.bytes.map { (row.unreadableCount > 0 ? "at least " : "") + MemoryFormat.string($0) } ?? "Reading unavailable")
-                .accessibilityHint(row.unreadableCount > 0 ? "Partial reading: some processes aren't readable." : "App and helper memory footprint. Shared memory can overlap between apps.")
+                .accessibilityHint(row.unreadableCount > 0 ? "Partial reading: some processes aren't readable." : "Memory footprint of the app and its linked helpers. Shared memory can overlap between apps.")
             Button(monitor.pending.contains(row.id) ? "…" : "Quit") { monitor.quit(row) }
                 .buttonStyle(.bordered).controlSize(.small).disabled(protected || monitor.pending.contains(row.id))
                 .help(protected ? "System app" : "Quit \(row.app.name)").accessibilityLabel("Quit \(row.app.name)")

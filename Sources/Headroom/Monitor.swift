@@ -70,6 +70,8 @@ final class MemoryMonitor: ObservableObject {
     @Published private(set) var memory = SystemMemory.read()
     @Published private(set) var disk = DiskSpace.read()
     @Published private(set) var apps: [AppMemory] = []
+    /// What `apps` leaves out; read with it.
+    @Published private(set) var unattributed: UnattributedMemory?
     @Published private(set) var loading = true
     @Published private(set) var pending = Set<Int32>()
     @Published var message: String?
@@ -99,8 +101,19 @@ final class MemoryMonitor: ObservableObject {
     /// Non-nil while a consumer scan runs; shows progress for the storage view.
     @Published private(set) var consumerScanText: String?
     @Published private(set) var historyError: String?
+    /// Where a damaged history database was kept, until the user dismisses
+    /// the notice; it survives a relaunch because the panel may not have been
+    /// open when it happened.
+    @Published private(set) var damagedHistory: String? {
+        didSet { UserDefaults.standard.set(damagedHistory, forKey: "damagedHistory") }
+    }
+    var damagedHistoryNotice: String? {
+        damagedHistory.map { "The history database was damaged, so Headroom started a new one. The old files are kept in \(($0 as NSString).abbreviatingWithTildeInPath)." }
+    }
+    func dismissDamagedHistory() { damagedHistory = nil }
+    func revealDamagedHistory() { damagedHistory.map(reveal) }
     /// The move out of the legacy folder didn't finish at launch, so this
-    /// launch never opens history (see `openStore`); the next launch retries.
+    /// launch never opens history (see `withHistory`); the next launch retries.
     let historyMoveBlocked: Bool
     /// `historyError` as Settings and the History window show it.
     var historyProblem: String? {
@@ -138,13 +151,17 @@ final class MemoryMonitor: ObservableObject {
     /// `samplePending`, and exactly one more runs when the current one lands.
     private var busy = false
     private var samplePending = false
+    /// Main-owned. Pressure changes the kernel reported since the last sample
+    /// started. The event says what the pressure was; by the time a sample
+    /// reads it, a short spike can be over.
+    private var pressureEvents: [(pressure: Pressure, at: Date)] = []
     private var sleeping = false
     /// Main-owned mirror of the Agents widget, to notice it being turned on.
     private var agentsVisible = false
     private var panelOpenTrace: SamplingTrace.Interval?
     private var order: [Int32] = []
     // Everything below is confined to `queue`.
-    private var historyStore: HistoryStore?
+    private let history = HistoryKeeper()
     private let agentScanner = AgentScanner()
     private var lastAgentScanAt = Date.distantPast
     private var agentSessions: [AgentSession] = []
@@ -173,6 +190,8 @@ final class MemoryMonitor: ObservableObject {
     /// Authoritative record state, compared against the *fresh* pressure reading.
     private var lastRecordedAt = Date.distantPast
     private var recordedPressure: Pressure = .unknown
+    /// The last pressure written to history, by a record or as a change of its own.
+    private var notedPressure: Pressure = .unknown
     private var iconCache: [String: NSImage?] = [:]
 
     init(preview: Bool = false, machine: ScreenshotFixtures.Machine = .laptop, historyMoveBlocked: Bool = false) {
@@ -181,7 +200,7 @@ final class MemoryMonitor: ObservableObject {
         if preview {
             placement = .automatic; historyEnabled = true
             let demo = ScreenshotFixtures(machine: machine)
-            memory = demo.memory; disk = demo.disk; apps = demo.apps
+            memory = demo.memory; disk = demo.disk; apps = demo.apps; unattributed = demo.unattributed
             trends = demo.summary; consumers = demo.summary.consumers; quotas = demo.quotas
             agents = demo.agents; agentBurn = demo.agentBurn // UI-STUB: preview-only demo agents for screenshots
             loading = false
@@ -190,9 +209,18 @@ final class MemoryMonitor: ObservableObject {
         placement = Placement(rawValue: UserDefaults.standard.string(forKey: "placement") ?? "") ?? .automatic
         historyEnabled = UserDefaults.standard.object(forKey: "historyEnabled") as? Bool ?? true
         agentsVisible = PanelWidgets.shared.isVisible(.agents)
+        damagedHistory = UserDefaults.standard.string(forKey: "damagedHistory")
+        history.movedAside = { [weak self] folder in
+            DispatchQueue.main.async { self?.damagedHistory = folder.path }
+        }
         pressureSource = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
         pressureSource?.setEventHandler { [weak self] in
-            self?.sample()
+            guard let self else { return }
+            // The source uses the kernel's own values: normal 1, warning 2, critical 4.
+            if let event = self.pressureSource?.data {
+                self.pressureEvents.append((Pressure.fromKernel(Int(event.rawValue)), Date()))
+            }
+            self.sample()
         }
         pressureSource?.resume()
         let notifications = NSWorkspace.shared.notificationCenter
@@ -211,8 +239,7 @@ final class MemoryMonitor: ObservableObject {
             // Off: a cache left by an earlier launch (or an earlier build) goes too.
             if limitsEnabled { self.loadQuotaCache() } else { self.savedQuotaCaches.forEach(QuotaCache.remove) }
             do {
-                let store = try self.openStore()
-                let summary = try store.summary()
+                let summary = try self.withHistory { try $0.summary() }
                 DispatchQueue.main.async {
                     self.trends = summary
                     self.consumers = summary.consumers
@@ -246,8 +273,12 @@ final class MemoryMonitor: ObservableObject {
         if value {
             order = []; loading = apps.isEmpty
             panelOpenTrace = SamplingTrace.begin("panel.open")
-            // Opening the panel wants fresh limits, not a 15-minute-old cache.
-            queue.async { [weak self] in self?.lastQuotaFetchAt = .distantPast }
+            // Opening the panel wants fresh limits, not a 15-minute-old cache,
+            // but hovering opens it too, so not on every opening.
+            queue.async { [weak self] in
+                guard let self else { return }
+                self.lastQuotaFetchAt = QuotaPolicy.lastPollAfterOpening(self.lastQuotaFetchAt, now: Date())
+            }
         } else {
             panelOpenTrace = nil
         }
@@ -306,6 +337,8 @@ final class MemoryMonitor: ObservableObject {
         let detailed = detailed, historyEnabled = historyEnabled
         let agentsVisible = PanelWidgets.shared.isVisible(.agents)
         let limitsEnabled = AppPreferences.shared.limitsEnabled
+        let pressureEvents = historyEnabled ? pressureEvents : []
+        self.pressureEvents = []
         let fullTrace = SamplingTrace.begin("sample")
         let freshTrace = SamplingTrace.begin("sample.fresh")
         queue.async { [weak self] in
@@ -319,18 +352,23 @@ final class MemoryMonitor: ObservableObject {
                 SamplingTrace.end(freshTrace)
             }
             if limitsEnabled { self.checkClaudeSignIn(now: date) }
+            for event in pressureEvents { self.notePressure(event.pressure, disk: disk, at: event.at) }
             let plan = SamplePlan.decide(now: date, lastRecordedAt: self.lastRecordedAt,
-                                         recordedPressure: self.recordedPressure, freshPressure: memory.pressure,
+                                         recordedPressure: self.recordedPressure, notedPressure: self.notedPressure,
+                                         freshPressure: memory.pressure,
                                          historyEnabled: historyEnabled, detailed: detailed,
                                          agentsVisible: agentsVisible, lastAgentScanAt: self.lastAgentScanAt,
                                          limitsEnabled: limitsEnabled, lastLimitsPollAt: self.lastQuotaFetchAt,
                                          limitsPollInFlight: self.quotaFetchInFlight)
             var processes: [ProcessMemory] = []
             var apps: [AppMemory] = []
+            var unattributed: UnattributedMemory?
+            if plan.notePressure { self.notePressure(memory.pressure, disk: disk, at: date) }
             if plan.enumerateApps {
                 let identities = Self.identities()
                 processes = ProcessMemory.read()
                 apps = AppGrouping.group(apps: identities, processes: processes)
+                if detailed { unattributed = AppGrouping.unattributed(apps: identities, processes: processes) }
             }
             var trends: TrendSummary?
             var historyError: String?
@@ -338,8 +376,9 @@ final class MemoryMonitor: ObservableObject {
                 let recordTrace = SamplingTrace.begin("history.record")
                 self.lastRecordedAt = date
                 self.recordedPressure = memory.pressure
+                self.notedPressure = memory.pressure
                 do {
-                    trends = try self.openStore().record(memory: memory, apps: ObservedApp.from(apps), disk: disk, at: date)
+                    trends = try self.withHistory { try $0.record(memory: memory, apps: ObservedApp.from(apps), disk: disk, at: date) }
                 } catch { historyError = error.localizedDescription }
                 SamplingTrace.end(recordTrace)
             }
@@ -370,6 +409,7 @@ final class MemoryMonitor: ObservableObject {
                     self.order.append(contentsOf: apps.map(\.id).filter { !self.order.contains($0) })
                     let ranks = Dictionary(self.order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
                     self.apps = apps.sorted { ranks[$0.id, default: 0] < ranks[$1.id, default: 0] }
+                    if let unattributed { self.unattributed = unattributed }
                     self.loading = false
                     self.pending.formIntersection(Set(apps.map(\.id)))
                     if let trace = self.panelOpenTrace { SamplingTrace.end(trace); self.panelOpenTrace = nil }
@@ -448,10 +488,12 @@ final class MemoryMonitor: ObservableObject {
         let scan = agentScanner.scan(now: now, previousSessions: agentSessions, offsets: agentOffsets,
                                      identities: agentIdentities, burn: agentBurnBuckets)
         lastAgentSnapshot = scan.snapshot
-        if historyEnabled, loadError == nil, let store = historyStore {
+        if historyEnabled, loadError == nil {
             do {
-                try store.commitAgentScan(sessions: scan.sessions, offsets: scan.offsets,
-                                          identities: scan.identities, usage: scan.usage, disk: disk)
+                try withHistory {
+                    try $0.commitAgentScan(sessions: scan.sessions, offsets: scan.offsets,
+                                           identities: scan.identities, usage: scan.usage, disk: disk)
+                }
             } catch {
                 return (scan.snapshot, agentBurnBuckets, "Couldn't save agent sessions: \(error.localizedDescription)")
             }
@@ -474,15 +516,10 @@ final class MemoryMonitor: ObservableObject {
     private func loadAgentStateIfNeeded(now: Date) -> String? {
         guard !agentStateLoaded else { return nil }
         do {
-            let store = try openStore()
-            let sessions = try store.loadAgentSessions()
-            let offsets = try store.loadScanOffsets()
-            let identities = try store.loadScanIdentities()
-            let burn = try store.loadAgentUsage(since: now.addingTimeInterval(-Self.burnWindow))
-            agentSessions = sessions
-            agentOffsets = offsets
-            agentIdentities = identities
-            agentBurnBuckets = burn
+            (agentSessions, agentOffsets, agentIdentities, agentBurnBuckets) = try withHistory { store in
+                (try store.loadAgentSessions(), try store.loadScanOffsets(), try store.loadScanIdentities(),
+                 try store.loadAgentUsage(since: now.addingTimeInterval(-Self.burnWindow)))
+            }
             agentStateLoaded = true
             return nil
         } catch {
@@ -645,12 +682,18 @@ final class MemoryMonitor: ObservableObject {
     /// legacy move is blocked it throws `MoveBlocked` without touching disk:
     /// opening would create a history.sqlite in the new folder, and the move
     /// never replaces one, so the old history would stay behind for good.
-    private func openStore() throws -> HistoryStore {
-        if let historyStore { return historyStore }
+    @discardableResult
+    private func withHistory<T>(_ body: (HistoryStore) throws -> T) throws -> T {
         if historyMoveBlocked { throw HistoryStore.MoveBlocked() }
-        let store = try HistoryStore()
-        historyStore = store
-        return store
+        return try history.use(body)
+    }
+
+    /// Queue-confined. A change that can't be saved is dropped; the next
+    /// record reports what is wrong with history.
+    private func notePressure(_ pressure: Pressure, disk: DiskSpace, at date: Date) {
+        guard pressure != .unknown, pressure != notedPressure else { return }
+        notedPressure = pressure
+        try? withHistory { try $0.notePressure(pressure, disk: disk, at: date) }
     }
 
     private func recordEvent(_ kind: String, app: String, detail: String) {
@@ -658,7 +701,7 @@ final class MemoryMonitor: ObservableObject {
         queue.async { [weak self] in
             do {
                 guard let self else { return }
-                try self.openStore().event(kind: kind, app: app, detail: detail)
+                try self.withHistory { try $0.event(kind: kind, app: app, detail: detail) }
             } catch { DispatchQueue.main.async { self?.historyError = error.localizedDescription } }
         }
     }
@@ -668,7 +711,7 @@ final class MemoryMonitor: ObservableObject {
         let url = HistoryStore.defaultDirectory.appendingPathComponent("log.md")
         queue.async { [weak self] in
             if let self {
-                do { try self.openStore().refreshLog(now: Date()) }
+                do { try self.withHistory { try $0.refreshLog(now: Date()) } }
                 catch let error as HistoryStore.MoveBlocked {
                     // There is no log in the new folder yet; say why instead.
                     DispatchQueue.main.async { self.historyError = error.localizedDescription }
@@ -684,7 +727,7 @@ final class MemoryMonitor: ObservableObject {
         guard !isPreview, historyEnabled else { return }
         let done = DispatchSemaphore(value: 0)
         queue.async { [weak self] in
-            try? self?.historyStore?.refreshLog(now: Date())
+            try? self?.history.current?.refreshLog(now: Date())
             done.signal()
         }
         _ = done.wait(timeout: .now() + timeout)
@@ -731,9 +774,9 @@ final class MemoryMonitor: ObservableObject {
             }
             self.queue.async {
                 do {
-                    try self.openStore().saveConsumers(result.consumers, localSnapshots: result.localSnapshots)
-                    let scan = (try? self.historyStore?.loadConsumers()) ?? ConsumerScan()
-                    let summary = try? self.historyStore?.summary()
+                    try self.withHistory { try $0.saveConsumers(result.consumers, localSnapshots: result.localSnapshots) }
+                    let scan = (try? self.withHistory { try $0.loadConsumers() }) ?? ConsumerScan()
+                    let summary = try? self.withHistory { try $0.summary() }
                     DispatchQueue.main.async {
                         self.consumers = scan
                         if let summary { self.trends = summary }
@@ -759,7 +802,8 @@ final class MemoryMonitor: ObservableObject {
         queue.async { [weak self] in
             do {
                 guard let self else { return }
-                _ = try self.openStore().archive()
+                if self.historyMoveBlocked { throw HistoryStore.MoveBlocked() }
+                try self.history.archive()
                 self.lastRecordedAt = .distantPast
                 // The new database has no storage scan yet; don't keep showing the archived one.
                 DispatchQueue.main.async { self.trends = TrendSummary(); self.consumers = ConsumerScan(); self.sample() }

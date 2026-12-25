@@ -201,6 +201,34 @@ private let goodBody = """
         #expect(http.requests.count == 3)
         #expect(blank.error == "Codex usage API returned HTTP 500" && blank.windows.isEmpty && blank.plan == nil)
     }
+
+    /// Signing in again replaces the file; the hour-long wait was for the old sign-in.
+    @Test func aNewSignInEndsTheWaitAfterARefusedOne() async {
+        signIn(); defer { cleanUp() }
+        let http = FakeCodexHTTP(401, "{}")
+        let codex = CodexQuotaSource(http: http.get)
+        _ = await codex.fetch(home: home)
+        _ = await codex.fetch(home: home)
+        #expect(http.requests.count == 1, "same sign-in, still waiting")
+        try? Data(#"{"tokens":{"access_token":"second-fake-token","account_id":"acct-fake"}}"#.utf8)
+            .write(to: home.appendingPathComponent(".codex/auth.json"))
+        http.reply(200, goodBody)
+        #expect(await codex.fetch(home: home).error == nil)
+        #expect(http.requests.count == 2)
+        #expect(http.requests.last?.1.values.contains("Bearer second-fake-token") == true)
+    }
+
+    /// A rate limit belongs to the account, so a changed file doesn't lift it.
+    @Test func aNewSignInDoesNotEndARateLimit() async {
+        signIn(); defer { cleanUp() }
+        let http = FakeCodexHTTP(429, "{}")
+        let codex = CodexQuotaSource(http: http.get)
+        _ = await codex.fetch(home: home)
+        try? Data(#"{"tokens":{"access_token":"second-fake-token","account_id":"acct-fake"}}"#.utf8)
+            .write(to: home.appendingPathComponent(".codex/auth.json"))
+        _ = await codex.fetch(home: home)
+        #expect(http.requests.count == 1)
+    }
 }
 
 /// The shared session's own behaviour, checked without sending anything.
