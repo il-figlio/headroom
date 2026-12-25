@@ -8,6 +8,26 @@ download.
 
 ## [Unreleased]
 
+## [1.0.0]
+
+### Added
+- The app list ends with **System and other**: memory of helpers, menu
+  bar apps, and background processes that can't be linked to an app, such as Safari's web
+  pages.
+- Monitor opens from the notch, menu bar, or Dock. Cards and individual
+  accounts expand independently above the app list. In Settings → Limits, choose
+  which time windows and model allowances to show for each account.
+- Settings → Limits notices Claude Code, Codex, and Ante even when they
+  aren't on the app's search path, by checking their usual install places
+  and data folders. When Claude Code is installed but its sign-in can't be
+  used, it explains why and offers Ante, with its install command ready to
+  copy.
+- Opened from Downloads or a disk image, Headroom offers to move itself into
+  Applications and reopen, so it can update itself. It never replaces a
+  different app named Headroom there.
+- Settings → General → Colour-blind colours switches the status colours
+  to the Okabe–Ito palette. Off by default.
+
 ### Changed
 - The header shows persistent, directly selectable Monitor, Trends and
   Settings tabs in one full-width segmented row below the title; the
@@ -24,51 +44,6 @@ download.
   Limits at most once a minute. The refresh button still works right away.
 - Added list prices for newer Claude and OpenAI models, and usage without a
   known price is now shown next to every cost.
-
-### Added
-- The app list ends with **System and other**: memory of helpers, menu
-  bar apps, and background processes that can't be linked to an app, such as Safari's web
-  pages.
-
-### Fixed
-- Token totals were wrong after more than 2 MB of a transcript was waiting:
-  too high for Codex, too low for Claude. The backlog is now read in steps.
-- A damaged history database no longer stops recording for good. It is set
-  aside, never deleted, and a new one is started.
-- Disk scans no longer report growth when one of the two readings was
-  partial, and stopping during the last folder no longer saves the scan.
-- Pressure spikes shorter than the sampling interval are recorded.
-- An agent session is no longer matched to an unrelated program that merely
-  has the agent's name in an argument, or to an agent in another folder.
-- The Codex card notices a new sign-in without waiting an hour.
-- The uninstall steps in the README also remove caches and saved window state.
-
-## [1.0.0]
-
-### Fixed
-- Unselected Settings tab labels and the panel's close button now clear
-  the 4.5:1 text-contrast floor in light mode (5.01:1, up from 3.84:1);
-  dark mode is unchanged, and the active drawer disc stays as it was.
-- Opening Trends or Settings no longer lets the cards overlap the chart
-  while the panel animates, and the drawer keeps more room for the cards
-  on short displays like the MacBook Air.
-
-### Added
-- Monitor opens from the notch, menu bar, or Dock. Cards and individual
-  accounts expand independently above the app list. In Settings → Limits, choose
-  which time windows and model allowances to show for each account.
-- Settings → Limits notices Claude Code, Codex, and Ante even when they
-  aren't on the app's search path, by checking their usual install places
-  and data folders. When Claude Code is installed but its sign-in can't be
-  used, it explains why and offers Ante, with its install command ready to
-  copy.
-- Opened from Downloads or a disk image, Headroom offers to move itself into
-  Applications and reopen, so it can update itself. It never replaces a
-  different app named Headroom there.
-- Settings → General → Colour-blind colours switches the status colours
-  to the Okabe–Ito palette. Off by default.
-
-### Changed
 - Opening Trends or Settings swaps the whole panel below the header for the
   drawer instead of squeezing the cards and the app list under it, so only
   one list scrolls at a time.
@@ -96,6 +71,23 @@ download.
   Intel and macOS 13 use the previous parser.
 
 ### Fixed
+- Token totals were wrong after more than 2 MB of a transcript was waiting:
+  too high for Codex, too low for Claude. The backlog is now read in steps.
+- A damaged history database no longer stops recording for good. It is set
+  aside, never deleted, and a new one is started.
+- Disk scans no longer report growth when one of the two readings was
+  partial, and stopping during the last folder no longer saves the scan.
+- Pressure spikes shorter than the sampling interval are recorded.
+- An agent session is no longer matched to an unrelated program that merely
+  has the agent's name in an argument, or to an agent in another folder.
+- The Codex card notices a new sign-in without waiting an hour.
+- The uninstall steps in the README also remove caches and saved window state.
+- Unselected Settings tab labels and the panel's close button now clear
+  the 4.5:1 text-contrast floor in light mode (5.01:1, up from 3.84:1);
+  dark mode is unchanged, and the active drawer disc stays as it was.
+- Opening Trends or Settings no longer lets the cards overlap the chart
+  while the panel animates, and the drawer keeps more room for the cards
+  on short displays like the MacBook Air.
 - Running `--scan`, `--capture`, or `--report` before Headroom was ever
   opened no longer makes the first launch treat a new install as an
   existing one. Before, that launch started with Limits on and showed no
