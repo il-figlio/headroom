@@ -23,15 +23,6 @@ History stays on your Mac.
   from GitHub Releases. Download `Headroom-<version>.dmg`, open it, and
   drag `Headroom.app` to the Applications folder. (The `-universal.zip`
   next to it is the archive Headroom's own updater downloads.)
-- **Homebrew:**
-
-  ```sh
-  brew install --cask il-figlio/tap/headroom
-  ```
-
-  Use the full name. Homebrew’s official `headroom` cask installs a different
-  app at the same `/Applications/Headroom.app` path. The two cannot be
-  installed there side by side.
 
 Releases are signed with a Developer ID and notarized by Apple.
 
@@ -122,8 +113,7 @@ installation in Settings → Updates, and check manually at any time.
    ```
 
    Some of these may not exist. The first one also holds your history
-   archives. With Homebrew, `brew uninstall --zap` with the cask's full name
-   moves the same files to the Trash.
+   archives.
 
 If you built Headroom from source with the default signing, the build also
 created a local code-signing keychain at

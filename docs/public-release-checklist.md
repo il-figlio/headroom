@@ -235,13 +235,8 @@ Headroom binary. Releases: [releases.md](releases.md).
 - [ ] A documented release step bumps the cask (`scripts/render-cask.py`).
 - [ ] Mark the README's Homebrew line "coming soon" until the tap works.
 
-**Headroom:** `brew install --cask il-figlio/tap/headroom`. The `zap`
-stanza removes
-`~/Library/Application Support/org.headroom.app` and the `org.headroom.app`
-preferences, caches, and saved state. The official `headroom` cask is a
-different app with the same token that also installs
-`/Applications/Headroom.app`, so the two can't be installed together and
-the cask can't declare the conflict. Install this one by its full name.
+**Headroom:** not offered through Homebrew. Install it from the DMG in GitHub
+Releases.
 
 ## 10. Clean-machine QA
 

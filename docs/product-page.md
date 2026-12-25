@@ -12,7 +12,7 @@ Headroom shows memory pressure and free disk space in your Mac's notch or
 menu bar. One click shows which apps use the most memory, lets you quit them
 safely, and charts the last 24 hours.
 
-[Download for macOS] · `brew install --cask il-figlio/tap/headroom`
+[Download for macOS]
 
 Free and open source · macOS 13 or later · Apple silicon and Intel ·
 Signed and notarized
