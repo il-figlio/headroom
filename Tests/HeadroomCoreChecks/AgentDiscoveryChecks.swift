@@ -152,3 +152,26 @@ private func backdate(_ url: URL, by seconds: TimeInterval) throws {
     _ = provider.parse(line: Data(#"{"sessionId":"sess-2","timestamp":"2026-01-01T00:00:02Z"}"#.utf8), into: &session)
     #expect(session.sessionId == "sess-2")
 }
+
+/// An agent counts as installed from its command-line tool or, for people who
+/// never use a terminal, from its data folder alone. A non-executable file
+/// at the tool's path doesn't count as the tool.
+@Test func agentInstallsFindToolsAndFolders() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("installs-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: home) }
+    let files = FileManager.default
+    #expect(AgentInstalls.detect(home: home).filter { $0.tool == .ante }.isEmpty)
+
+    try files.createDirectory(at: home.appendingPathComponent(".claude/projects"), withIntermediateDirectories: true)
+    let ante = home.appendingPathComponent(".ante/bin/ante")
+    try files.createDirectory(at: ante.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("#!/bin/sh\n".utf8).write(to: ante)
+    var found = AgentInstalls.detect(home: home)
+    #expect(found.contains { $0.tool == .claudeCode })
+    #expect(found.first { $0.tool == .ante }?.command == nil, "not executable yet, but the folder still counts")
+    #expect(found.contains { $0.tool == .ante })
+
+    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ante.path)
+    found = AgentInstalls.detect(home: home)
+    #expect(found.first { $0.tool == .ante }?.command == ante.path)
+}

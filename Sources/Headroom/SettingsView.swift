@@ -3,7 +3,7 @@ import SwiftUI
 import HeadroomCore
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, limits, history, updates
+    case general, limits, history, updates, about
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -11,6 +11,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .limits: return "Limits"
         case .history: return "History"
         case .updates: return "Updates"
+        case .about: return "About"
         }
     }
     var symbol: String {
@@ -19,6 +20,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .limits: return "speedometer"
         case .history: return "clock.arrow.circlepath"
         case .updates: return "arrow.down.circle"
+        case .about: return "info.circle"
         }
     }
 }
@@ -31,8 +33,7 @@ final class SettingsRouter: ObservableObject {
 struct SettingsView: View {
     @ObservedObject var monitor: MemoryMonitor
     @ObservedObject var router: SettingsRouter
-    var showAbout: () -> Void = {}
-    static let size = CGSize(width: 520, height: 540)
+    var embedded = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,14 +47,15 @@ struct SettingsView: View {
             Divider()
             Group {
                 switch router.tab {
-                case .general: GeneralSettings(monitor: monitor, showAbout: showAbout)
-                case .limits: LimitsSettings()
+                case .general: GeneralSettings(monitor: monitor, showAbout: { router.tab = .about })
+                case .limits: LimitsSettings(monitor: monitor)
                 case .history: HistorySettings(monitor: monitor)
                 case .updates: UpdateSettings(monitor: monitor, updater: monitor.updater)
+                case .about: ScrollView { AboutView() }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(width: embedded ? nil : 520, height: embedded ? nil : 540)
     }
 }
 
@@ -68,8 +70,14 @@ private struct TabButton: View {
                 Text(tab.title).font(.system(size: 11))
             }
             .frame(width: 72, height: 50)
-            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(selected ? 0.08 : 0)))
+            .foregroundStyle(selected ? Color.primary : Palette.secondaryText)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.10))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 1))
+                        .allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -103,7 +111,7 @@ private struct GeneralSettings: View {
                 }
                 Toggle("Open at login", isOn: Binding(get: { monitor.loginEnabled }, set: { _ in monitor.toggleLogin() }))
             } footer: {
-                Caption("Automatic uses the notch on screens that have one, and the menu bar otherwise.")
+                Caption("Automatic uses the notch when available, otherwise the menu bar. Dock opens Monitor when you click Headroom’s app icon.")
             }
             Section {
                 Toggle("Memory", isOn: widgets.widgetBinding(.memory))
@@ -120,6 +128,12 @@ private struct GeneralSettings: View {
                 }.disabled(!preferences.limitsEnabled)
             } header: { Text("Panel cards") }
             Section {
+                Toggle(isOn: preferences.colorBlindBinding) {
+                    Text("Colour-blind colours")
+                    Text("Use the Okabe–Ito palette for status indicators and warnings.")
+                }
+            }
+            Section {
                 HStack {
                     Text("Headroom \(AppBrand.fullVersion)").foregroundStyle(.secondary)
                     Spacer()
@@ -131,8 +145,13 @@ private struct GeneralSettings: View {
 }
 
 private struct LimitsSettings: View {
+    @ObservedObject var monitor: MemoryMonitor
     @ObservedObject var preferences = AppPreferences.shared
     @State private var detected: QuotaSources.Detected?
+    @State private var installs: [AgentInstalls.Found] = []
+    @State private var copied = false
+    @State private var connecting = false
+    @State private var connectProblem: String?
 
     var body: some View {
         Form {
@@ -141,19 +160,26 @@ private struct LimitsSettings: View {
                     Text("Show plan limits")
                     Text("Codex and Claude usage windows, checked every \(Int(QuotaPolicy.interval / 60)) minutes.")
                 }
-                Toggle(isOn: preferences.claudeKeychainBinding) {
-                    Text("Use Claude Code's Keychain sign-in")
-                    Text("Reads the 'Claude Code-credentials' item without ever showing a Keychain prompt.")
-                }.disabled(!preferences.limitsEnabled)
             } footer: {
                 Caption("When on, Headroom reads the sign-ins these tools saved on this Mac and asks the providers how much of your plan is used. These usage endpoints are unofficial and may change or stop working. Headroom never shows, copies, refreshes or writes your tokens.")
+            }
+            if preferences.limitsEnabled, monitor.quotas.contains(where: { !$0.windows.isEmpty }) {
+                Section {
+                    ForEach(monitor.quotas.filter { !$0.windows.isEmpty }) { reading in
+                        windowPicker(reading)
+                    }
+                } header: {
+                    Text("Show in Monitor")
+                } footer: {
+                    Caption("Choose one or more limits per account. Automatic shows the highest percentage used. Click Limits in Monitor to see every window. Turning off Limits clears these choices.")
+                }
             }
             Section {
                 if !preferences.limitsEnabled {
                     // Off means off: not even a check for which sign-ins exist.
                     Text("Turn on Limits to see which sign-ins Headroom found.").foregroundStyle(.secondary)
                 } else if let detected {
-                    if detected.names.isEmpty {
+                    if detected.names.isEmpty && unconnected(detected).isEmpty {
                         Text("No supported sign-ins found").foregroundStyle(.secondary)
                     } else {
                         ForEach(detected.names, id: \.self) { name in
@@ -164,20 +190,140 @@ private struct LimitsSettings: View {
                         Text("Claude Code's own sign-in isn't shown while Ante accounts are in use.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
+                    ForEach(unconnected(detected), id: \.self) { note in
+                        Label { Text(note).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "info.circle") }
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                 } else {
                     ProgressView().controlSize(.small)
                 }
             } header: {
                 Text("Sign-ins on this Mac")
             } footer: {
-                Caption("While Limits is on, Headroom finds these by checking which sign-in files exist and, with Keychain use on, whether Claude Code's Keychain item exists. While Limits is off, it doesn't look for sign-ins at all.")
+                Caption("While Limits is on, Headroom finds these by checking which sign-in files and agent tools exist, without opening or running them. It reads the login Keychain only after you press Connect below. While Limits is off, it doesn't look for sign-ins at all.")
+            }
+            if preferences.limitsEnabled, let detected, !detected.claudeCodeHidden {
+                if showsConnect(detected) { connectSection }
+                anteSection
             }
             Section {
                 Link("How Headroom handles your data", destination: AppBrand.privacyURL)
             }
         }.formStyle(.grouped)
             // Re-detect when either switch changes what may be checked.
-            .task(id: [preferences.limitsEnabled, preferences.claudeKeychainEnabled]) { await detect() }
+            .task(id: [preferences.limitsEnabled, preferences.claudeCodeConnected]) { await detect() }
+    }
+
+    private func windowPicker(_ reading: QuotaReading) -> some View {
+        let labels = reading.windows.map(\.label)
+        let pins = labels.filter { preferences.pinnedLimits[reading.id]?.contains($0) == true }
+        return LabeledContent(QuotaDisplay.accountName(reading)) {
+            Menu {
+                Button("Automatic") { preferences.pinLimits([], for: reading.id) }
+                Divider()
+                ForEach(Array(labels.enumerated()), id: \.offset) { _, label in
+                    Toggle(label, isOn: Binding(get: { pins.contains(label) }, set: { on in
+                        preferences.pinLimits(on ? pins + [label] : pins.filter { $0 != label }, for: reading.id)
+                    }))
+                }
+            } label: {
+                Text(pins.isEmpty ? "Automatic" : pins.joined(separator: ", ")).lineLimit(1)
+            }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 205, alignment: .trailing)
+        }
+    }
+
+    /// Claude Code keeps its sign-in in the Keychain. Offered when Claude Code
+    /// is installed without a sign-in file, or once connected (to disconnect).
+    private func showsConnect(_ detected: QuotaSources.Detected) -> Bool {
+        preferences.claudeCodeConnected
+            || installs.contains { $0.tool == .claudeCode } && !detected.names.contains { $0.contains("Claude Code — file") }
+    }
+
+    /// The only place Headroom asks macOS for Claude Code's Keychain sign-in.
+    /// Background checks never show a Keychain prompt: they read the item only
+    /// when macOS has already allowed Headroom, and otherwise ask to reconnect.
+    @ViewBuilder private var connectSection: some View {
+        Section {
+            // Connected is shown only once the read has given a token, not
+            // while macOS's sheet is still up.
+            if preferences.claudeCodeConnected && !connecting {
+                HStack {
+                    Label("Claude Code connected", systemImage: "checkmark.circle")
+                    Spacer()
+                    Button("Disconnect") { connectProblem = nil; preferences.disconnectClaudeCode() }
+                }
+            } else {
+                HStack {
+                    Text("Show Claude Code's plan usage").fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    if connecting { ProgressView().controlSize(.small) }
+                    Button("Connect Claude Code…") {
+                        connecting = true; connectProblem = nil
+                        Task { @MainActor in
+                            connectProblem = await preferences.connectClaudeCode()
+                            connecting = false
+                        }
+                    }.disabled(connecting)
+                }
+                Text("macOS will ask whether Headroom may use Claude Code's saved sign-in. Choose Always Allow so Headroom can keep checking in the background; with Allow, it asks you to connect again when Claude Code renews its sign-in.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let connectProblem {
+                Label { Text(connectProblem).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "exclamationmark.triangle") }
+                    .font(.callout).foregroundStyle(.orange)
+            }
+        } header: {
+            Text("Claude Code")
+        } footer: {
+            Caption("Headroom reads Claude Code's \"Claude Code-credentials\" Keychain item only after you press Connect, uses it only to ask Anthropic for your plan usage, and never shows, copies, refreshes or writes it.")
+        }
+    }
+
+    private var anteInstalled: Bool { installs.contains { $0.tool == .ante && $0.command != nil } }
+
+    /// Ante signs in to Claude on its own and reports usage through
+    /// `ante usage`, so Headroom never needs the Keychain for it.
+    @ViewBuilder private var anteSection: some View {
+        Section {
+            if anteInstalled {
+                Text("Ante is installed. Run `ante` in Terminal, type /providers, and sign in to Anthropic Subscription. Headroom shows each account on its next check.")
+                    .font(.callout)
+            } else {
+                Text("Ante signs in to your Claude plan itself and reports its usage, so Headroom never reads the Keychain. It also shows separate rows for accounts such as Personal and Work.")
+                    .font(.callout)
+                HStack {
+                    Text(AgentInstalls.anteInstallCommand).font(.system(.callout, design: .monospaced))
+                        .textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button(copied ? "Copied" : "Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(AgentInstalls.anteInstallCommand, forType: .string)
+                        copied = true
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                Text("Paste it into Terminal, then run `ante`, type /providers, and sign in to Anthropic Subscription.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Link("About Ante", destination: AgentInstalls.anteURL)
+        } header: {
+            Text("Claude usage without the Keychain")
+        }
+    }
+
+    /// Agents found on this Mac whose usage isn't shown, with the next step.
+    private func unconnected(_ detected: QuotaSources.Detected) -> [String] {
+        let tools = Set(installs.map(\.tool))
+        var notes: [String] = []
+        if tools.contains(.claudeCode), !detected.names.contains(where: { $0.hasPrefix("Claude") }) {
+            if !preferences.claudeCodeConnected || connecting {
+                notes.append("Claude Code is installed. Its sign-in is in the Keychain: press Connect below, or use Ante to show Claude usage without the Keychain.")
+            }
+        }
+        if tools.contains(.codex), !detected.names.contains("Codex") {
+            notes.append("Codex is installed but not signed in. Run `codex` once to show its plan usage.")
+        }
+        return notes
     }
 
     /// Looks for sign-ins only while Limits is on (screenshot mode, which
@@ -188,10 +334,11 @@ private struct LimitsSettings: View {
             detected = .init(names: ["Codex", "Claude (Ante: personal, work)"], claudeCodeHidden: true)
             return
         }
-        let found = await Task.detached(priority: .utility) { QuotaSources.detect() }.value
+        let (found, agents) = await Task.detached(priority: .utility) { (QuotaSources.detect(), AgentInstalls.detect()) }.value
         // Limits may have been turned off while the check ran.
         guard !Task.isCancelled, preferences.limitsEnabled else { return }
         detected = found
+        installs = agents
     }
 }
 
@@ -210,8 +357,17 @@ private struct HistorySettings: View {
                     Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
             }
+            if let notice = monitor.damagedHistoryNotice {
+                Section {
+                    Label(notice, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    HStack {
+                        Button("Show in Finder") { monitor.revealDamagedHistory() }
+                        Button("Dismiss") { monitor.dismissDamagedHistory() }
+                    }
+                }
+            }
             Section {
-                row("Trends & recommendations", button: "Open") { monitor.showHistory?() }
+                row("Trends & recommendations", button: "Open") { monitor.pane = .trends }
                 row("Plain-text log (log.md)", button: "Open") { monitor.openLog() }
                 row("History folder", button: "Show in Finder") { monitor.revealHistory() }
                 row("Start a fresh baseline", button: "Archive…") { monitor.archiveHistory() }

@@ -165,6 +165,9 @@ private struct StatusItemButton: NSViewRepresentable {
         let button = NSButton(title: "", target: nil, action: nil)
         button.isBordered = false
         button.image = StatusIndicator.image()
+        // A plain NSButton tints a template image grey; the status bar tints
+        // it like its title.
+        button.contentTintColor = .labelColor
         button.imagePosition = .imageLeading
         button.attributedTitle = StatusIndicator.title(for: monitor)
         button.appearance = NSAppearance(named: .darkAqua)

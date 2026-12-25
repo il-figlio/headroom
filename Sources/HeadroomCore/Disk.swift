@@ -60,8 +60,11 @@ public struct DiskConsumer: Identifiable, Codable {
     public let scannedAt: Date?
     public let partial: Bool
     public var id: String { path }
+    /// Change since the previous scan; nil unless both readings are complete,
+    /// because a folder that was denied or cut short reads as too small.
+    /// (`HistoryStore` keeps no `previousBytes` from a partial reading.)
     public var delta: Int64? {
-        previousBytes.map { Int64(bitPattern: bytes) - Int64(bitPattern: $0) }
+        partial ? nil : previousBytes.map { Int64(bitPattern: bytes) - Int64(bitPattern: $0) }
     }
     public init(path: String, name: String, bytes: UInt64, previousBytes: UInt64?, scannedAt: Date?, partial: Bool) {
         self.path = path; self.name = name; self.bytes = bytes
@@ -125,7 +128,11 @@ public final class ConsumerScanner {
             consumers.append(DiskConsumer(path: root.path, name: displayName(for: root), bytes: bytes,
                                           previousBytes: nil, scannedAt: nil, partial: partial))
         }
-        return Result(consumers: consumers, localSnapshots: localSnapshotCount(), cancelled: false)
+        // The last folder was cut short, or the count below ran on after Stop.
+        let cut = Result(consumers: [], localSnapshots: 0, cancelled: true)
+        if cancelled { return cut }
+        let snapshots = localSnapshotCount()
+        return cancelled ? cut : Result(consumers: consumers, localSnapshots: snapshots, cancelled: false)
     }
 
     private func displayName(for url: URL) -> String {

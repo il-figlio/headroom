@@ -7,6 +7,45 @@ import Testing
 /// home with fake tokens. The Claude source gets no Keychain and an HTTP
 /// closure that fails the check if it is ever called.
 @Suite struct QuotaTests {
+    @Test func monitorUsesOnlyReportedWindowsAndKeepsPendingResets() {
+        let now = Date()
+        var reading = QuotaReading(provider: .codex)
+        reading.windows = [.init(label: "5h", usedFraction: 1, resetsAt: now),
+                           .init(label: "Week", usedFraction: 0.7),
+                           .init(label: "Spark · 5h", usedFraction: 0.45)]
+        #expect(reading.monitorWindows(pinned: [], now: now).map(\.label) == ["Week"])
+        #expect(reading.monitorWindows(pinned: ["Spark · 5h", "5h", "Day"], now: now).map(\.label) == ["5h", "Spark · 5h"])
+        #expect(reading.monitorWindows(pinned: ["Day"], now: now).map(\.label) == ["Week"])
+        reading.windows = []
+        #expect(reading.monitorWindows(pinned: ["Week"], now: now).isEmpty)
+    }
+
+    @Test func forecastRequiresContinuousFreshUsageOfTheSameAllowance() {
+        let now = Date()
+        var pace = QuotaPace()
+        var reading = QuotaReading(provider: .claude)
+        reading.account = "Work"
+        reading.fetchedAt = now.addingTimeInterval(-3600)
+        reading.windows = [.init(label: "5h", usedFraction: 0.73, resetsAt: now.addingTimeInterval(7200))]
+        pace.record([reading])
+        reading.fetchedAt = now
+        reading.windows[0].usedFraction = 0.88
+        var other = reading
+        other.account = "Personal"
+        pace.record([reading, other])
+        #expect(pace.estimate(for: other, now: now) == nil)
+        #expect(pace.estimate(for: reading, now: now)?.minutes == 48)
+        #expect(pace.estimate(for: reading, now: now.addingTimeInterval(1900)) == nil)
+        reading.fetchedAt = now.addingTimeInterval(900)
+        reading.windows[0].resetsAt = now.addingTimeInterval(9000)
+        reading.windows[0].usedFraction = 0.9
+        pace.record([reading])
+        #expect(pace.estimate(for: reading, now: reading.fetchedAt) == nil)
+        reading.error = "Offline"
+        pace.record([reading])
+        #expect(pace.estimate(for: reading, now: reading.fetchedAt) == nil)
+    }
+
     private let home: URL
 
     init() {
@@ -147,6 +186,17 @@ import Testing
 
     // MARK: - Response mapping
 
+    @Test func modelWindowsKeepTheirActualDuration() throws {
+        let extras = [3600, 1800, 5400].map { seconds in
+            """
+            {"limit_name":"Model \(seconds)","rate_limit":{"primary_window":{"used_percent":9,"limit_window_seconds":\(seconds)}}}
+            """
+        }
+        let json = "{\"additional_rate_limits\":[\(extras.joined(separator: ","))]}"
+        let response = try JSONDecoder().decode(CodexQuotaSource.Response.self, from: Data(json.utf8))
+        #expect(CodexQuotaSource.map(response).windows.map(\.label) == ["Model 3600 · 1h", "Model 1800 · 30m", "Model 5400 · 90m"])
+    }
+
     @Test func codexUsageMapping() throws {
         let json = """
         {"account_id": "acct-1", "plan_type": "pro",
@@ -257,6 +307,10 @@ private struct UnusedKeychain: ClaudeKeychain {
     }
     func readSecret() -> KeychainSecret {
         Issue.record("Keychain secret was read")
+        return .missing
+    }
+    func readSecretWithConsent() -> KeychainSecret {
+        Issue.record("Keychain secret was read with consent")
         return .missing
     }
 }

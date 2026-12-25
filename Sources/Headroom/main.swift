@@ -27,9 +27,12 @@ if CommandLine.arguments.contains("--diagnose") {
         let memory: SystemMemory
         let disk: DiskSpace
         let apps: [AppMemory]
+        let unattributed: UnattributedMemory
         let notchAvailable: Bool
     }
-    let output = Diagnostic(memory: .read(), disk: .read(), apps: AppGrouping.group(apps: MemoryMonitor.identities(), processes: ProcessMemory.read()),
+    let identities = MemoryMonitor.identities(), processes = ProcessMemory.read()
+    let output = Diagnostic(memory: .read(), disk: .read(), apps: AppGrouping.group(apps: identities, processes: processes),
+                            unattributed: AppGrouping.unattributed(apps: identities, processes: processes),
                             notchAvailable: NSScreen.screens.contains { $0.safeAreaInsets.top > 0 })
     let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     FileHandle.standardOutput.write(try encoder.encode(output))
@@ -82,6 +85,13 @@ if migration == .wait {
     }
     exit(0)
 }
+
+// A history command may be the first launch. Settle its onboarding before
+// it creates history files that would make the next launch look like an upgrade.
+if commandLineNeedsHistory {
+    Onboarding.settle(UserDefaults.standard)
+}
+
 if CommandLine.arguments.contains("--scan") {
     do {
         let store = try HistoryStore()

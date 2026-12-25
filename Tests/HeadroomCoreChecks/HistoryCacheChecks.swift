@@ -1,3 +1,4 @@
+import CSQLite
 import Foundation
 import Testing
 @testable import HeadroomCore
@@ -194,6 +195,96 @@ import Testing
         #expect(try fresh(dir, base.addingTimeInterval(60)) == fingerprint(try store.summary(now: base.addingTimeInterval(60))))
         #expect(try store.summary(now: later).sampleCount == 1)
         #expect(try fresh(dir, later) == fingerprint(try store.summary(now: later)))
+    }
+
+    @Test func archiveSnapshotsCommittedWALWithAnOpenReader() throws {
+        let dir = directory(); defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try HistoryStore(directory: dir, now: base)
+        try store.record(memory: memory(), apps: [], at: base)
+        try store.executeForTesting("PRAGMA wal_checkpoint(TRUNCATE)")
+        let database = dir.appendingPathComponent("history.sqlite")
+        let inode = try FileManager.default.attributesOfItem(atPath: database.path)[.systemFileNumber] as? NSNumber
+        var reader: OpaquePointer?
+        let opened = sqlite3_open_v2(database.path, &reader, SQLITE_OPEN_READONLY, nil)
+        defer { sqlite3_close(reader) }
+        try #require(opened == SQLITE_OK)
+        try #require(sqlite3_exec(reader, "BEGIN", nil, nil, nil) == SQLITE_OK)
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        try #require(sqlite3_prepare_v2(reader, "SELECT count(*) FROM samples", -1, &statement, nil) == SQLITE_OK)
+        try #require(sqlite3_step(statement) == SQLITE_ROW)
+        #expect(sqlite3_column_int(statement, 0) == 1)
+        let now = base.addingTimeInterval(60)
+        try store.record(memory: memory(), apps: [], at: now)
+        try store.event(kind: "fixture", app: "Synthetic", detail: "WAL event", at: now)
+        let oldLog = try Data(contentsOf: store.logURL)
+        let wal = dir.appendingPathComponent("history.sqlite-wal")
+        #expect(try Data(contentsOf: wal).count > 32)
+
+        let archive = try store.archive(at: now)
+        #expect(try FileManager.default.attributesOfItem(atPath: database.path)[.systemFileNumber] as? NSNumber == inode)
+        #expect(try store.summary(now: now).sampleCount == 0)
+        #expect(try Data(contentsOf: archive.appendingPathComponent("log.md")) == oldLog)
+        #expect(!FileManager.default.fileExists(atPath: archive.appendingPathComponent("history.sqlite-wal").path))
+        var saved: OpaquePointer?
+        defer { sqlite3_close(saved) }
+        try #require(sqlite3_open_v2(archive.appendingPathComponent("history.sqlite").path, &saved, SQLITE_OPEN_READONLY, nil) == SQLITE_OK)
+        var check: OpaquePointer?
+        defer { sqlite3_finalize(check) }
+        try #require(sqlite3_prepare_v2(saved, "SELECT (SELECT count(*) FROM samples), (SELECT count(*) FROM events WHERE kind = 'fixture')", -1, &check, nil) == SQLITE_OK)
+        try #require(sqlite3_step(check) == SQLITE_ROW)
+        #expect(sqlite3_column_int(check, 0) == 2)
+        #expect(sqlite3_column_int(check, 1) == 1)
+        try #require(sqlite3_reset(statement) == SQLITE_OK)
+        try #require(sqlite3_step(statement) == SQLITE_ROW)
+        #expect(sqlite3_column_int(statement, 0) == 1) // the pre-reset reader still has its snapshot
+        let fresh = try store.record(memory: memory(), apps: [], at: now.addingTimeInterval(60))
+        #expect(fresh.sampleCount == 1)
+    }
+
+    @Test func archiveWithABusyWriterLeavesHistoryUntouchedAndCanRetry() throws {
+        let dir = directory(); defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try HistoryStore(directory: dir, now: base)
+        try store.record(memory: memory(), apps: [], at: base)
+        let log = try Data(contentsOf: store.logURL)
+        let database = dir.appendingPathComponent("history.sqlite")
+        var writer: OpaquePointer?
+        let opened = sqlite3_open_v2(database.path, &writer, SQLITE_OPEN_READWRITE, nil)
+        defer { sqlite3_close(writer) }
+        try #require(opened == SQLITE_OK)
+        try #require(sqlite3_exec(writer, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK)
+        #expect(throws: (any Error).self) { try store.archive(at: base) }
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("Archives").path))
+        #expect(try Data(contentsOf: store.logURL) == log)
+        #expect(try store.summary(now: base).sampleCount == 1)
+        try #require(sqlite3_exec(writer, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+        let archive = try store.archive(at: base)
+        #expect(try HistoryStore(directory: archive, now: base).summary(now: base).sampleCount == 1)
+        #expect(try store.summary(now: base).sampleCount == 0)
+    }
+
+    @Test func archiveRollsBackIfResetFails() throws {
+        let dir = directory(); defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try HistoryStore(directory: dir, now: base)
+        try store.record(memory: memory(), apps: [], at: base)
+        try store.event(kind: "fixture", app: "Synthetic", detail: "Keep this event", at: base)
+        let oldLog = try Data(contentsOf: store.logURL)
+        try store.executeForTesting("""
+            CREATE TEMP TRIGGER refuse_archive BEFORE DELETE ON events
+            BEGIN SELECT RAISE(ABORT, 'synthetic reset failure'); END
+            """)
+        #expect(throws: (any Error).self) { try store.archive(at: base) }
+        #expect(try store.summary(now: base).sampleCount == 1)
+        #expect(try store.executeForTesting("SELECT count(*) FROM events") == [["1"]])
+        #expect(try Data(contentsOf: store.logURL) == oldLog)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent("Archives").path).isEmpty)
+
+        try store.executeForTesting("DROP TRIGGER refuse_archive")
+        let archive = try store.archive(at: base)
+        let archivedStore = try HistoryStore(directory: archive, now: base)
+        #expect(try archivedStore.summary(now: base).sampleCount == 1)
+        #expect(try archivedStore.executeForTesting("SELECT count(*) FROM events") == [["1"]])
+        #expect(try store.summary(now: base).sampleCount == 0)
     }
 
     @Test func archiveResetsCaches() throws {

@@ -185,13 +185,36 @@ public final class CodexQuotaSource: QuotaSource, @unchecked Sendable {
     public let credentialPaths = [".codex/auth.json"]
     let state = QuotaSourceState()
     private let http: QuotaHTTP.Get
+    /// The sign-in file a refused token came from. Set only while that
+    /// refusal gates requests; a different file means the user signed in
+    /// again, so the gate no longer applies.
+    private let refusal = Refusal()
     static let unexpectedMessage = "Codex usage API returned an unexpected response"
 
     public convenience init() { self.init(http: { try await QuotaHTTP.get($0, headers: $1) }) }
 
     init(http: @escaping QuotaHTTP.Get) { self.http = http }
 
-    public func forget() { state.forget() }
+    public func forget() { state.forget(); refusal.stamp = nil }
+
+    /// Metadata only; the file isn't opened to notice a change.
+    struct FileStamp: Equatable, Sendable {
+        var inode: UInt64, size: Int64, seconds: Int, nanoseconds: Int
+        init?(home: URL) {
+            var info = stat()
+            guard stat(home.appendingPathComponent(".codex/auth.json").path, &info) == 0 else { return nil }
+            inode = UInt64(info.st_ino); size = Int64(info.st_size)
+            seconds = info.st_mtimespec.tv_sec; nanoseconds = info.st_mtimespec.tv_nsec
+        }
+    }
+    private final class Refusal: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: FileStamp?
+        var stamp: FileStamp? {
+            get { lock.lock(); defer { lock.unlock() }; return value }
+            set { lock.lock(); value = newValue; lock.unlock() }
+        }
+    }
 
     struct Credentials: Sendable {
         var accessToken: String
@@ -346,15 +369,25 @@ public final class CodexQuotaSource: QuotaSource, @unchecked Sendable {
 
     static func windowLabel(seconds: Int?) -> String {
         switch seconds {
-        case 18000: return "5h"
         case 86400: return "Day"
         case 604800: return "Week"
-        case let s?: return s >= 86400 ? "\(s / 86400)d" : "\(s / 3600)h"
-        case nil: return "Window"
+        case let s? where s > 0:
+            if s.isMultiple(of: 86400) { return "\(s / 86400)d" }
+            if s.isMultiple(of: 3600) { return "\(s / 3600)h" }
+            if s.isMultiple(of: 60) { return "\(s / 60)m" }
+            return "\(s)s"
+        default: return "Window"
         }
     }
 
     public func fetch(home: URL) async -> QuotaReading {
+        // Taken before the file is read, so a sign-in during this request
+        // still counts as a change afterwards.
+        let stamp = FileStamp(home: home)
+        if let refused = refusal.stamp, let stamp, stamp != refused {
+            state.unblock()
+            refusal.stamp = nil
+        }
         if let reason = state.blockedReason(now: Date()) {
             return state.fail(reason, provider: provider)
         }
@@ -387,9 +420,11 @@ public final class CodexQuotaSource: QuotaSource, @unchecked Sendable {
             }
             return state.succeed(reading)
         case 401, 403:
+            refusal.stamp = stamp
             return state.fail("Codex session expired — run `codex login`", provider: provider,
                               retryAfter: Date().addingTimeInterval(3600))
         case 429:
+            refusal.stamp = nil
             return state.fail("Codex usage API rate-limited", provider: provider,
                               retryAfter: Self.retryAfter(response) ?? Date().addingTimeInterval(900))
         default:
@@ -410,12 +445,8 @@ public final class CodexQuotaSource: QuotaSource, @unchecked Sendable {
         }
         if let primary = response.rateLimit?.primaryWindow?.quotaWindow { reading.windows.append(primary) }
         if let secondary = response.rateLimit?.secondaryWindow?.quotaWindow { reading.windows.append(secondary) }
-        // The first two extra limits that have a usable window.
-        var extras = 0
-        for extra in response.additionalRateLimits where extras < 2 {
+        for extra in response.additionalRateLimits {
             let windows = [extra.rateLimit?.primaryWindow, extra.rateLimit?.secondaryWindow].compactMap { $0?.quotaWindow }
-            guard !windows.isEmpty else { continue }
-            extras += 1
             for window in windows {
                 var labeled = window
                 labeled.label = "\(extra.limitName ?? extra.meteredFeature ?? "Model") · \(window.label)"

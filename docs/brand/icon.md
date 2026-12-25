@@ -1,9 +1,25 @@
 # Headroom icon
 
-A white gauge on a flat black tile shows its needle near the low end. The unused sweep represents available memory and storage capacity. The arc and needle stay distinct at menu bar sizes.
+Headroom's icon is an activity monitor: a cream screen showing a live pulse, on a dark green tile. It belongs to the Final duotone set, where each app is one familiar object drawn in solid cream on its tile, with details cut out. Tuck, the Ante apps, and the other side apps use the same style.
 
-The built-in image generation tool produced the master at `Resources/Headroom.png`. Run `./scripts/build-icon.sh` to generate the macOS icon bundle at `Resources/Headroom.icns`.
+![Approved Headroom tile at 128 px](headroom-icon-approved-128.png)
 
-## Generation prompt
+## Colours and shapes
 
-Create one production macOS app icon for Headroom, a status utility showing available memory and disk capacity. Use the instantly recognizable silhouette of a simple instrument gauge with the needle pointing toward the low end of the scale, indicating plenty of headroom. Construct the gauge from exactly two solid white graphic forms: a broad smooth semicircular arc running from the left at 9 o'clock over the top to the right at 3 o'clock, with square flat ends, and a thick white diagonal needle pointing from the center of the circle toward 10 o'clock and ending clearly before the arc. The arc is open underneath. Needle angled up-left, simple straight stroke with a small round base integrated into the same shape. No tick marks, no lettering, no underside line. Center the two shapes as a group by their visible bounds, gauge filling roughly 60% of the tile width. Make the arc and needle thick enough to be clear at 16 px. Use pure white on a flat black continuous-corner macOS rounded-square tile. Premium ultra-minimal developer-tool aesthetic, precise geometry, zero texture, no depth, no embossing, no gradients, no shadows, no accent colors, no second symbol, no frame around the gauge. The tile is centered and takes up roughly 83% of a square canvas with genuine transparent alpha outside it. Render exactly one front-on icon, no mockup.
+| Part | Value |
+| --- | --- |
+| Tile | `#2E4A35`, flat, with no gradient |
+| Screen and pulse | `#F4EADA` (cream) |
+| Screen opening | The tile green, cut out of the screen |
+
+The tile is a rounded square on Tuck's grid (corner radius 196 of an 896 tile, about 22%). The screen fills most of the tile and has a thicker bezel along the bottom. One pulse line crosses the screen as a flat baseline: a tall spike up, a deep spike down, a smaller spike up, then flat again. All of its ends and joints are rounded.
+
+`headroom-icon-approved-128.png` is the approved tile, cut from the set's 128 px sheet. It's the reference that any full-size master must match.
+
+## Building the app icon
+
+`scripts/draw-icon.py` draws the tile from the shapes above. It writes the app icon to `Resources/Headroom.png`, the menu bar mark to `Resources/HeadroomMenu.png` and `@2x`, and `headroom-icon-512.png` and `headroom-icon-256.png` to this folder. Every master uses Tuck's macOS grid: an 896 px tile with a 196 px corner radius, centred in a 1024 px canvas and transparent outside it. Run `./scripts/build-icon.sh` on a Mac afterwards to regenerate `Resources/Headroom.icns`.
+
+The menu bar shows `HeadroomMenu.png` (18 px) and `@2x` (36 px): the mark alone in black, with the screen opening transparent. The app marks it as a template image, so macOS tints it to match light and dark menu bars, as it does for Tuck and Sort. The notch, the panel, About and Welcome keep the full-colour icon.
+
+After an icon change, re-export the images that show the app (the screenshots, the tour GIFs, and `social-preview.png`) so they show the new icon.

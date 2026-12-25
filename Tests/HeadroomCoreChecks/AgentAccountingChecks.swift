@@ -7,6 +7,18 @@ import Testing
 /// day totals from hourly burn, and session retention. Synthetic transcripts
 /// in throwaway temp directories only.
 @Suite struct AgentAccountingChecks {
+    @Test func chartPreservesEmptyHoursAndExcludesOlderUsage() {
+        let end = Date(timeIntervalSince1970: 100 * 3600)
+        var old = HourBurn(hour: end.addingTimeInterval(-12 * 3600))
+        old.tokens[.claude] = 99
+        var recent = HourBurn(hour: end.addingTimeInterval(-2 * 3600))
+        recent.tokens[.claude] = 123
+        let chart = HourBurn.trailingTwelve([recent, old], now: end.addingTimeInterval(1200))
+        #expect(chart.count == 12)
+        #expect(chart.last?.hour == end)
+        #expect(chart.enumerated().filter { !$0.element.tokens.isEmpty }.map(\.offset) == [9])
+    }
+
     let now = Date(timeIntervalSince1970: 1_795_521_600) // 2026-11-24T12:00:00Z
     var utc: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -474,5 +486,43 @@ import Testing
         #expect(result.snapshot.sessions.map(\.filePath) == [kept])
         #expect(Array(result.offsets.keys) == [kept])
         #expect(Array(result.identities.keys) == [kept])
+    }
+
+    /// Newer models match by exact name, so an unknown sibling stays unpriced.
+    @Test func newerModelsArePricedByExactName() throws {
+        for (model, input, output) in [("claude-opus-5-6", 4.0, 20.0), ("claude-opus-5", 5, 25), ("claude-opus-5-20260724", 5, 25),
+                                       ("claude-sonnet-5-5", 2, 10), ("claude-fable-5-2", 8, 40), ("gpt-5.3-codex", 1.75, 14),
+                                       ("gpt-5.2-2025-12-11", 1.75, 14)] {
+            let rate = try #require(AgentPricing.rate(for: model), "\(model)")
+            #expect(rate.input == input && rate.output == output, "\(model)")
+        }
+        for model in ["claude-opus-5-9", "claude-opus-5-60", "claude-haiku-5-5", "gpt-5.4", "gpt-5.6-sol", "gpt-5", "gpt-5-codex", "gpt-5.2-pro"] {
+            #expect(AgentPricing.rate(for: model) == nil, "\(model)")
+        }
+        var usage = TokenUsage(); usage.input = 1_000_000
+        #expect(AgentPricing.cost(usage, model: "gpt-5.2") == 1.75)
+        usage.cacheWrite = 1
+        #expect(AgentPricing.cost(usage, model: "gpt-5.2") == nil, "no listed cache-write price")
+    }
+
+    @Test func unpricedUsageIsAlwaysNamed() {
+        var snapshot = AgentSnapshot()
+        snapshot.todayTokens = 1_500
+        #expect(snapshot.spendToday == "1.5K tokens today")
+        snapshot.unpricedTokensToday = 1_500
+        #expect(snapshot.spendToday == "1.5K tokens today, no known price")
+        snapshot.todayCostUSD = 2
+        #expect(snapshot.spendToday == "~$2.00 today, ≥ 1.5K tokens unpriced")
+        snapshot.unpricedTokensToday = 0
+        #expect(snapshot.spendToday == "~$2.00 today")
+
+        var session = AgentSession(kind: .codex, sessionId: "s", projectDir: "", filePath: "/s")
+        #expect(session.spend == nil)
+        session.unpricedTokens = 5
+        #expect(session.spend == "no price")
+        session.costUSD = 1
+        #expect(session.spend == "≥ $1.00")
+        session.unpricedTokens = 0
+        #expect(session.spend == "$1.00")
     }
 }

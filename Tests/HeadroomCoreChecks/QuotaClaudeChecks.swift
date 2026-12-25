@@ -18,9 +18,19 @@ private final class FakeKeychain: ClaudeKeychain, @unchecked Sendable {
     private var _secret: KeychainSecret
     private var _calls = 0
     private var _secretReads = 0
+    private var _consentReads = 0
+    /// What the consent read returns (the user's answer to macOS's sheet).
+    private let consent: KeychainSecret
 
-    init(info: KeychainItemInfo? = nil, secret: KeychainSecret = .missing) {
-        _info = info; _secret = secret
+    init(info: KeychainItemInfo? = nil, secret: KeychainSecret = .missing, consent: KeychainSecret = .missing) {
+        _info = info; _secret = secret; self.consent = consent
+    }
+    var consentReads: Int { lock.lock(); defer { lock.unlock() }; return _consentReads }
+    func readSecretWithConsent() -> KeychainSecret {
+        lock.lock(); defer { lock.unlock() }
+        _calls += 1
+        _consentReads += 1
+        return consent
     }
     var info: KeychainItemInfo? {
         get { lock.lock(); defer { lock.unlock() }; return _info }
@@ -191,7 +201,7 @@ private func source(_ keychain: FakeKeychain, allowed: Bool = true, http: FakeHT
 
     let prompt = await source(FakeKeychain(info: .init(modified: nil), secret: .needsPrompt)).fetch(home: home.url)
     #expect(prompt.error
-        == "Claude Code's Keychain sign-in can't be read without a prompt. Run `claude` once, or turn off Keychain use in Settings.")
+        == "Claude Code's Keychain sign-in needs your OK again. Press Connect in Settings → Limits.")
 
     let expiredKeychain = Data(#"{"claudeAiOauth":{"accessToken":"k","expiresAt":1000}}"#.utf8)
     let stale = await source(FakeKeychain(info: .init(modified: nil), secret: .found(expiredKeychain))).fetch(home: home.url)
@@ -239,7 +249,7 @@ private func source(_ keychain: FakeKeychain, allowed: Bool = true, http: FakeHT
     let home = Home(); defer { home.remove() }
     let keychain = FakeKeychain(info: .init(modified: Date(timeIntervalSince1970: 1)), secret: .needsPrompt)
     let claude = source(keychain)
-    #expect(await claude.fetch(home: home.url).error?.contains("can't be read without a prompt") == true)
+    #expect(await claude.fetch(home: home.url).error == ClaudeQuotaSource.keychainPromptMessage)
     #expect(!claude.noteSignInChange(home: home.url))
     keychain.info = .init(modified: Date(timeIntervalSince1970: 2))
     #expect(claude.noteSignInChange(home: home.url))
@@ -304,6 +314,57 @@ private let signedInAt = Date(timeIntervalSince1970: 1_700_000_000)
     #expect(http.requests.map { $0.1["Authorization"] } == ["Bearer forever-a", "Bearer forever-b"])
 }
 
+// Connect is the only consent read. Its token serves later polls without a
+// second Keychain read of either kind, even though the no-prompt read would
+// refuse (macOS hasn't added Headroom to the item's access list).
+@Test func connectReadsOnceWithConsentThenPollsUseTheToken() async {
+    let home = Home(); defer { home.remove() }
+    let keychain = FakeKeychain(info: .init(modified: signedInAt), secret: .needsPrompt, consent: .found(keychainRecord))
+    let http = FakeHTTP()
+    let claude = source(keychain, http: http)
+    #expect(claude.connectKeychain(home: home.url) == .connected)
+    let reading = await claude.fetch(home: home.url)
+    #expect(reading.error == nil && reading.plan == "Pro")
+    _ = await claude.fetch(home: home.url)
+    #expect(keychain.consentReads == 1 && keychain.secretReads == 0)
+    #expect(http.requests.map { $0.1["Authorization"] } == ["Bearer kc-token", "Bearer kc-token"])
+
+    // Claude Code renewed its sign-in: the background read can't get the
+    // new one without a prompt, so it asks for Connect instead of prompting.
+    keychain.info = .init(modified: signedInAt.addingTimeInterval(60))
+    let renewed = await claude.fetch(home: home.url)
+    #expect(renewed.error == ClaudeQuotaSource.keychainPromptMessage)
+    #expect(keychain.consentReads == 1 && keychain.secretReads == 1)
+}
+
+@Test func connectReportsDenyAndSignedOutWithoutCaching() async {
+    let home = Home(); defer { home.remove() }
+    let denied = FakeKeychain(info: .init(modified: signedInAt), secret: .needsPrompt, consent: .needsPrompt)
+    #expect(source(denied).connectKeychain(home: home.url) == .declined)
+    #expect(source(FakeKeychain(consent: .missing)).connectKeychain(home: home.url) == .notSignedIn)
+    let expired = FakeKeychain(consent: .found(Data(#"{"claudeAiOauth":{"accessToken":"old","expiresAt":1000}}"#.utf8)))
+    #expect(source(expired).connectKeychain(home: home.url) == .failed(ClaudeQuotaSource.expiredMessage(.keychain)))
+    // A refused Connect leaves nothing for a poll to use.
+    let http = FakeHTTP()
+    let claude = source(denied, http: http)
+    _ = claude.connectKeychain(home: home.url)
+    #expect(await claude.fetch(home: home.url).error == ClaudeQuotaSource.keychainPromptMessage)
+    #expect(http.requests.isEmpty)
+}
+
+@Test func onlyTheConsentQueryMayShowUI() {
+    let queries = QueryLog()
+    let keychain = SystemClaudeKeychain(authorize: { _ in .authorized }, copyMatching: { query, result in
+        queries.add(query as NSDictionary)
+        result?.pointee = Data("token".utf8) as CFData
+        return errSecSuccess
+    })
+    #expect(keychain.readSecretWithConsent() == .found(Data("token".utf8)))
+    let consent = queries.all.last!
+    #expect(consent[kSecUseAuthenticationUI] == nil && consent[kSecUseAuthenticationContext] == nil)
+    #expect(consent[kSecReturnData] as? Bool == true)
+}
+
 @Test func keychainItemChangeRereadsTheSecretOnlyThen() async {
     let home = Home(); defer { home.remove() }
     let keychain = FakeKeychain(info: .init(modified: signedInAt), secret: .found(keychainRecord))
@@ -355,7 +416,7 @@ private let signedInAt = Date(timeIntervalSince1970: 1_700_000_000)
 
     allowed.on = false
     let calls = keychain.calls
-    claude.forgetKeychainSignIn()
+    #expect(claude.forgetKeychainSignIn(), "the reading on the card was a Keychain one and must go too")
     #expect(claude.cachedOrigin == nil, "dropped without waiting for a fetch")
     #expect(keychain.calls == calls, "forgetting doesn't touch the Keychain")
 
@@ -377,7 +438,7 @@ private let signedInAt = Date(timeIntervalSince1970: 1_700_000_000)
     #expect(await claude.fetch(home: home.url).plan == "Max")
     #expect(claude.cachedOrigin == .claudeFile)
 
-    claude.forgetKeychainSignIn()
+    #expect(!claude.forgetKeychainSignIn(), "a file sign-in's reading stays on the card")
     #expect(claude.cachedOrigin == .claudeFile)
     failing.on = true
     let dimmed = await claude.fetch(home: home.url)
@@ -385,6 +446,31 @@ private let signedInAt = Date(timeIntervalSince1970: 1_700_000_000)
             "the file sign-in's last good reading is still replayed")
     #expect(http.requests.allSatisfy { $0.1["Authorization"] == "Bearer file-new" })
     #expect(keychain.secretReads == 0)
+}
+
+/// A poll tells that the setting went off while it ran from a count. The
+/// count must move only once the source holds nothing from the Keychain.
+@Test func keychainForgetIsCountedAfterTheSourcesForgot() async {
+    let home = Home(); defer { home.remove() }
+    let keychain = FakeKeychain(info: .init(modified: signedInAt), secret: .found(keychainRecord))
+    let allowed = Flag(true)
+    let claude = ClaudeQuotaSource(keychain: keychain, keychainAllowed: { allowed.on }, http: FakeHTTP().get)
+    #expect(await claude.fetch(home: home.url).plan == "Pro")
+    #expect(claude.cachedOrigin == .keychain)
+    allowed.on = false
+    var counted = 0
+    let mayBeShown = QuotaSources.forgetKeychainSignIn(in: [claude]) {
+        counted += 1
+        #expect(claude.cachedOrigin == nil, "counted before the source forgot")
+    }
+    #expect(mayBeShown && counted == 1)
+}
+
+/// Before the first fetch of a launch the card shows the cached reading, and
+/// nothing says which sign-in fetched it: it goes with the Keychain setting.
+@Test func turningKeychainUseOffBeforeAnyFetchDropsTheCachedReading() {
+    let claude = ClaudeQuotaSource(keychain: FakeKeychain(), keychainAllowed: { false }, http: FakeHTTP().get)
+    #expect(claude.forgetKeychainSignIn())
 }
 
 @Test func keychainFetchLandingAfterTheSwitchKeepsNothing() async {
@@ -496,6 +582,7 @@ private let signedInAt = Date(timeIntervalSince1970: 1_700_000_000)
         return errSecInteractionNotAllowed
     }
     #expect(keychain.itemInfo() == KeychainItemInfo(modified: Date(timeIntervalSince1970: 5)))
+    // Default authorize sees no kSecValueRef, so the secret query is never issued.
     #expect(keychain.readSecret() == .needsPrompt)
     let logged = queries.all
     #expect(logged.count == 2)
@@ -507,7 +594,35 @@ private let signedInAt = Date(timeIntervalSince1970: 1_700_000_000)
         #endif
     }
     #expect(logged[0][kSecReturnData] == nil, "existence check never asks for the secret")
-    #expect(logged[1][kSecReturnData] as? Bool == true)
+    // readSecret's first query is the fail-closed preflight: attributes + ref,
+    // never the secret. It reaches kSecReturnData only once authorized.
+    #expect(logged[1][kSecReturnData] == nil, "preflight asks for the ref, not the secret")
+    #expect(logged[1][kSecReturnRef] as? Bool == true)
+}
+
+// An unauthorized preflight must stop before any kSecReturnData query, so a
+// background poll never triggers the sheet even when the item is present.
+@Test func preflightUnauthorizedNeverRequestsData() {
+    var askedForData = false
+    let keychain = SystemClaudeKeychain(authorize: { _ in .notAuthorized }, copyMatching: { query, result in
+        if (query as NSDictionary)[kSecReturnData] as? Bool == true { askedForData = true }
+        result?.pointee = [kSecAttrModificationDate as String: Date(timeIntervalSince1970: 1)] as CFDictionary
+        return errSecSuccess
+    })
+    #expect(keychain.readSecret() == .needsPrompt)
+    #expect(!askedForData, "an unauthorized preflight must not request the secret")
+}
+
+// An authorized preflight is what unlocks the actual secret read.
+@Test func preflightAuthorizedProceedsToSecret() {
+    let keychain = SystemClaudeKeychain(authorize: { _ in .authorized }, copyMatching: { query, result in
+        if (query as NSDictionary)[kSecReturnData] as? Bool == true {
+            result?.pointee = Data("token".utf8) as CFData
+            return errSecSuccess
+        }
+        return errSecSuccess
+    })
+    #expect(keychain.readSecret() == .found(Data("token".utf8)))
 }
 
 @Test func keychainStatusMapping() {
@@ -518,6 +633,140 @@ private let signedInAt = Date(timeIntervalSince1970: 1_700_000_000)
     #expect(secret(errSecParam) == .failed(errSecParam))
     #expect(SystemClaudeKeychain { _, _ in errSecItemNotFound }.itemInfo() == nil)
 }
+
+// Pure-logic checks of the ACL-description parser and partition gate. No
+// keychain access: these exercise the hex-plist decoding that decides whether
+// a partition ID matches the caller's signing team.
+@Test func partitionIDsDecodeFromHexPlist() throws {
+    let plist: [String: Any] = ["Partitions": ["apple:", "teamid:ABCD1234"]]
+    let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+    let hex = data.map { String(format: "%02x", $0) }.joined()
+    #expect(KeychainAccessPreflight.partitionIDs(from: hex) == ["apple:", "teamid:ABCD1234"])
+    #expect(KeychainAccessPreflight.partitionIDs(from: "zz") == nil, "non-hex is not a plist")
+}
+
+@Test func partitionGateMatchesCallerTeamOnly() {
+    let ids = ["apple:", "teamid:ABCD1234"]
+    let plist = try! PropertyListSerialization.data(fromPropertyList: ["Partitions": ids], format: .binary, options: 0)
+    let hex = plist.map { String(format: "%02x", $0) }.joined()
+    #expect(KeychainAccessPreflight.evaluatePartition(descriptions: [hex], callerTeam: "ABCD1234") == .allowed)
+    #expect(KeychainAccessPreflight.evaluatePartition(descriptions: [hex], callerTeam: "ZZZZ9999") == .rejected)
+    // No partition ACLs at all: nothing to match, so the decrypt ACL alone decides.
+    #expect(KeychainAccessPreflight.evaluatePartition(descriptions: [], callerTeam: nil) == .allowed)
+}
+
+// Runtime check against throwaway items on an ISOLATED temporary keychain.
+// Exercises the real production `KeychainAccessPreflight.authorize`, not a
+// reimplementation. Items are created with `security add-generic-password -T`,
+// the same trusted-application path the gate inspects. No real credential is
+// touched, and the process has no GUI, so this observes the gate's return value
+// only; it is NOT evidence about a visible sheet on a login-keychain item.
+#if os(macOS)
+@Test func preflightAuthorizesOnlyATrustedItem() throws {
+    let service = "headroom-preflight-test-\(getpid())"
+    let temp = NSTemporaryDirectory() + "preflight-test-\(getpid()).keychain-db"
+    let pass = "preflight-\(getpid())"
+    let originalList = readSearchList()
+    defer {
+        if let list = originalList { applySearchList(list) }
+        _ = sh("security", ["delete-keychain", temp])
+    }
+    try shCheck("security", ["create-keychain", "-p", pass, temp])
+    try shCheck("security", ["set-keychain-settings", "-t", "120", temp])
+    try shCheck("security", ["unlock-keychain", "-p", pass, temp])
+    // SecItemCopyMatching finds the item only while its keychain is in the search
+    // list; restore the original list in defer. The login keychain is untouched.
+    if let list = originalList { applySearchList([temp] + list) }
+    var handle: SecKeychain?
+    temp.withCString { _ = SecKeychainOpen($0, &handle) }
+    guard let keychain = handle else { throw CocoaError(.featureUnsupported) }
+    let selfPath = Bundle.main.executablePath ?? CommandLine.arguments[0]
+
+    func addItem(trusted: String) throws {
+        _ = sh("security", ["delete-generic-password", "-a", "acct", "-s", service, temp])
+        try shCheck("security", ["add-generic-password", "-a", "acct", "-s", service, "-w", "x", "-T", trusted, temp])
+    }
+    // The ref is fetched with a plain attributes+ref query (no UI-fail) purely to
+    // drive the ACL evaluator on a genuine item. Production readSecret sets the
+    // no-UI flags; separately observed here, those flags make an unauthorized
+    // item simply not visible (errSecItemNotFound), so no secret query is issued.
+    // decrypt ACL trusts the running test executable -> authorized (a CLI item
+    // carries no partition ACL, so the partition gate is vacuously satisfied, but
+    // requirePartition=true still runs both checks on the integrated path).
+    try addItem(trusted: selfPath)
+    let trustedRef = attributesAndRef(service: service, keychain: keychain)
+    #expect(trustedRef != nil, "attributes+ref query returns the item without the secret")
+    #expect(trustedRef?[kSecValueRef as String] != nil)
+    #expect(KeychainAccessPreflight.authorize(attributes: trustedRef ?? [:], requirePartition: true)
+            == .authorized, "self-trusted item must authorize")
+    // decrypt ACL trusts only /bin/ls: this executable is not listed -> rejected.
+    try addItem(trusted: "/bin/ls")
+    let decoyRef = attributesAndRef(service: service, keychain: keychain)
+    #expect(KeychainAccessPreflight.authorize(attributes: decoyRef ?? [:], requirePartition: true)
+            == .notAuthorized, "an unlisted executable must not authorize")
+    // no kSecValueRef at all -> not authorized (fail closed before any read).
+    #expect(KeychainAccessPreflight.authorize(attributes: [:], requirePartition: true) == .notAuthorized)
+    // Query-policy observation: replay the production no-UI attributes+ref query
+    // exactly as readSecret issues it. For an item this executable is not trusted
+    // on, that query must not lead to an authorized decision — either it returns
+    // no usable ref (item hidden) or the gate rejects it. readSecret only issues
+    // the kSecReturnData read after authorize() returns .authorized, so this
+    // confirms no secret query can fire for an untrusted item. Headless runner
+    // status only; not proof that a GUI app never shows the sheet.
+    try addItem(trusted: "/bin/ls")
+    let nu = productionNoUIQuery(service: service, keychain: keychain)
+    let wouldAuthorize = nu.status == errSecSuccess
+        && KeychainAccessPreflight.authorize(attributes: nu.attributes ?? [:], requirePartition: true) == .authorized
+    #expect(!wouldAuthorize, "an untrusted item must not authorize under the production no-UI query")
+    _ = sh("security", ["delete-generic-password", "-a", "acct", "-s", service, temp])
+}
+
+// The production readSecret preflight query, with both no-UI flags. Returns the
+// status and, on success, the attribute dictionary so the caller can run the
+// real gate on exactly what the app would feed it.
+private func productionNoUIQuery(service: String, keychain: SecKeychain) -> (status: OSStatus, attributes: [String: Any]?) {
+    let context = LAContext(); context.interactionNotAllowed = true
+    var out: CFTypeRef?
+    let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: service, kSecReturnAttributes as String: true, kSecReturnRef as String: true,
+        kSecMatchLimit as String: kSecMatchLimitOne, kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+        kSecUseAuthenticationContext as String: context, kSecUseKeychain as String: keychain]
+    let s = SecItemCopyMatching(query as CFDictionary, &out)
+    return (s, s == errSecSuccess ? (out as? [String: Any]) : nil)
+}
+
+private func sh(_ cmd: String, _ args: [String]) -> Int32 {
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/" + cmd); p.arguments = args
+    p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return -1 }; p.waitUntilExit(); return p.terminationStatus
+}
+private func shCheck(_ cmd: String, _ args: [String]) throws {
+    if sh(cmd, args) != 0 { throw CocoaError(.featureUnsupported) }
+}
+private func capture(_ cmd: String, _ args: [String]) -> String? {
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/" + cmd); p.arguments = args
+    let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return nil }; p.waitUntilExit()
+    guard p.terminationStatus == 0 else { return nil }
+    return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
+}
+private func readSearchList() -> [String]? {
+    guard let out = capture("security", ["list-keychains", "-d", "user"]) else { return nil }
+    let paths = out.split(separator: "\n").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\" ")) }
+    return paths.filter { !$0.isEmpty }
+}
+private func applySearchList(_ paths: [String]) {
+    _ = sh("security", ["list-keychains", "-d", "user", "-s"] + paths)
+}
+private func attributesAndRef(service: String, keychain: SecKeychain) -> [String: Any]? {
+    var out: CFTypeRef?
+    let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: service, kSecReturnAttributes as String: true, kSecReturnRef as String: true,
+        kSecMatchLimit as String: kSecMatchLimitOne, kSecUseKeychain as String: keychain]
+    guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess else { return nil }
+    return out as? [String: Any]
+}
+#endif
 
 private final class QueryLog: @unchecked Sendable {
     private let lock = NSLock()

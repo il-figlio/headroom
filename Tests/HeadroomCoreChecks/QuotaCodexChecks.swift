@@ -104,8 +104,8 @@ private let goodBody = """
            {"limit_name": "GPT-5-Spark", "rate_limit": {"secondary_window": {"used_percent": 9, "limit_window_seconds": 604800}}},
            {"limit_name": "Third", "rate_limit": {"primary_window": {"used_percent": 1, "limit_window_seconds": 18000}}}]}
         """)
-        // Unusable entries don't count towards the two extra limits shown.
-        #expect(reading.windows.map(\.label) == ["codex_spark · 5h", "GPT-5-Spark · Week"])
+        // Every usable model is selectable, even after malformed entries.
+        #expect(reading.windows.map(\.label) == ["codex_spark · 5h", "GPT-5-Spark · Week", "Third · 5h"])
         #expect(reading.windows.first?.usedFraction == 0.03)
     }
 
@@ -200,6 +200,34 @@ private let goodBody = """
         let blank = await codex.fetch(home: home)
         #expect(http.requests.count == 3)
         #expect(blank.error == "Codex usage API returned HTTP 500" && blank.windows.isEmpty && blank.plan == nil)
+    }
+
+    /// Signing in again replaces the file; the hour-long wait was for the old sign-in.
+    @Test func aNewSignInEndsTheWaitAfterARefusedOne() async {
+        signIn(); defer { cleanUp() }
+        let http = FakeCodexHTTP(401, "{}")
+        let codex = CodexQuotaSource(http: http.get)
+        _ = await codex.fetch(home: home)
+        _ = await codex.fetch(home: home)
+        #expect(http.requests.count == 1, "same sign-in, still waiting")
+        try? Data(#"{"tokens":{"access_token":"second-fake-token","account_id":"acct-fake"}}"#.utf8)
+            .write(to: home.appendingPathComponent(".codex/auth.json"))
+        http.reply(200, goodBody)
+        #expect(await codex.fetch(home: home).error == nil)
+        #expect(http.requests.count == 2)
+        #expect(http.requests.last?.1.values.contains("Bearer second-fake-token") == true)
+    }
+
+    /// A rate limit belongs to the account, so a changed file doesn't lift it.
+    @Test func aNewSignInDoesNotEndARateLimit() async {
+        signIn(); defer { cleanUp() }
+        let http = FakeCodexHTTP(429, "{}")
+        let codex = CodexQuotaSource(http: http.get)
+        _ = await codex.fetch(home: home)
+        try? Data(#"{"tokens":{"access_token":"second-fake-token","account_id":"acct-fake"}}"#.utf8)
+            .write(to: home.appendingPathComponent(".codex/auth.json"))
+        _ = await codex.fetch(home: home)
+        #expect(http.requests.count == 1)
     }
 }
 

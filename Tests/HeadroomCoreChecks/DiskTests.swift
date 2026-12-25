@@ -186,4 +186,39 @@ import CSQLite
         #expect(ConsumerScanner.localSnapshotCount(tool: hanging, timeout: 0.5) == 0)
         #expect(Date().timeIntervalSince(started) < 10)
     }
+
+    /// A denied or cut-short folder reads too small; next to a complete
+    /// reading, in either order, that isn't growth.
+    @Test func partialReadingsGiveNoGrowth() throws {
+        let dir = directory(); defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try HistoryStore(directory: dir, now: base)
+        _ = try store.record(memory: memory(), apps: [], disk: disk(free: 100 << 30), at: base)
+        var hour = 0.0
+        func save(_ gb: UInt64, partial: Bool) throws -> DiskConsumer {
+            hour += 1
+            try store.saveConsumers([.init(path: "/x", name: "~/x", bytes: gb << 30, previousBytes: nil, scannedAt: nil, partial: partial)],
+                                    localSnapshots: 0, at: base.addingTimeInterval(hour * 3600))
+            return try #require(try store.loadConsumers().items.first)
+        }
+        func advised() throws -> Bool { try store.summary(now: base).recommendations.contains { $0.title.hasPrefix("~/x grew") } }
+        _ = try save(2, partial: true)
+        #expect(try save(20, partial: false).delta == nil)
+        #expect(try !advised())
+        #expect(try save(40, partial: true).delta == nil)
+        #expect(try !advised())
+        _ = try save(20, partial: false)
+        #expect(try save(25, partial: false).delta == 5 << 30)
+        #expect(try advised())
+    }
+
+    @Test func stoppingDuringTheLastFolderCancelsTheScan() throws {
+        let dir = directory(); defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 12345).write(to: dir.appendingPathComponent("blob.bin"))
+        let scanner = ConsumerScanner()
+        // Progress is reported just before a folder is read.
+        let result = scanner.scan(roots: [dir]) { index, total in if index == total { scanner.cancel() } }
+        #expect(result.cancelled)
+        #expect(result.consumers.isEmpty)
+    }
 }

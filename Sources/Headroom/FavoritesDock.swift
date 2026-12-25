@@ -37,14 +37,14 @@ private struct FavoriteButton: View {
             .frame(width: 28, height: 28)
             .overlay(alignment: .bottomTrailing) {
                 if store.isRunning(app) {
-                    Circle().fill(Color(nsColor: .systemGreen)).frame(width: 5, height: 5).offset(x: 2, y: 2)
+                    Circle().fill(Color(nsColor: Palette.good)).frame(width: 5, height: 5).offset(x: 2, y: 2)
                 }
             }
             .padding(3)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(hover ? 0.08 : 0)))
         }
         .buttonStyle(.plain)
-        .hoverDetail(app.name, [store.isRunning(app) ? "Running · click to bring forward" : "Click to open"], hovering: $hover)
+        .trackHover($hover)
         .accessibilityLabel("Open \(app.name)")
         .contextMenu {
             Button("Remove from Dock") {

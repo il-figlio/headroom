@@ -17,11 +17,15 @@ enum AppBrand {
             ?? (ScreenshotExport.active ? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/Headroom.icns") : nil)
         return url.flatMap { NSImage(contentsOf: $0) }
     }()
+    /// The black one-colour mark (HeadroomMenu.png and @2x) as a template
+    /// image, so macOS tints it for light and dark menu bars like Tuck's.
     static func menuIcon() -> NSImage? {
-        let copy = icon?.copy() as? NSImage
-        copy?.size = NSSize(width: 18, height: 18)
-        copy?.isTemplate = false
-        return copy
+        let image = Bundle.main.image(forResource: "HeadroomMenu")
+            ?? (ScreenshotExport.active ? NSImage(contentsOf: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appendingPathComponent("Resources/HeadroomMenu.png")) : nil)
+        image?.size = NSSize(width: 18, height: 18)
+        image?.isTemplate = true
+        return image
     }
 }
 

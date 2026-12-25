@@ -31,8 +31,8 @@ the only step that can't be undone.
 **Headroom:** `log.md`, `PROGRESS.md`, `DEVLOG.md`, and `verification*.json`
 moved to `.internal/`. Live-machine screenshots and icon concepts were
 removed; the README screenshots come from `--screenshots`, which renders the
-real views with labeled demo data. MIT license; Sparkle's license ships in
-the app bundle. The public repository has one branch, `main`.
+real views with labeled demo data. The app bundle contains the Headroom MIT
+notice and the Sparkle license. The public repository has one branch, `main`.
 
 ## 2. Documentation set
 

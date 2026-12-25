@@ -22,8 +22,7 @@ enum ScreenshotExport {
     }
 
     /// Review-only renders (not part of docs): the bare panels, expanded
-    /// Limits, light mode, the opt-in Agents card, and the hover bubbles at
-    /// their natural size.
+    /// Limits, light mode and the opt-in Agents card.
     private static func renderVariants(monitor: MemoryMonitor, directory: URL) throws {
         try render(NotchView(monitor: monitor, gap: 180, topHeight: 32, expanded: true, open: {}, close: {}),
                    size: NSSize(width: 400, height: PanelMetrics.size().height + 32),
@@ -33,18 +32,42 @@ enum ScreenshotExport {
                    title: "Collapsed notch", to: directory.appendingPathComponent("notch-indicator-v2.png"))
         try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(),
                    title: "Menu bar panel", to: directory.appendingPathComponent("menubar-panel-v1.png"))
-        try render(PanelView(monitor: monitor, close: {}).environment(\.quotaExpandedByDefault, true), size: PanelMetrics.size(),
+        try render(PanelView(monitor: monitor, close: {}, expanded: [.limits]), size: PanelMetrics.size(),
                    title: "Menu bar panel · Limits expanded", to: directory.appendingPathComponent("menubar-panel-limits-expanded.png"))
         try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(), scheme: .light,
                    title: "Menu bar panel · Light", to: directory.appendingPathComponent("menubar-panel-light.png"))
         PanelWidgets.shared.setForScreenshots([.memory, .disk, .quota, .agents])
+        for card in PanelView.Card.allCases {
+            try render(PanelView(monitor: monitor, close: {}, expanded: [card]), size: PanelMetrics.size(),
+                       title: "Monitor · \(card.rawValue.capitalized)", to: directory.appendingPathComponent("monitor-\(card.rawValue).png"))
+        }
+        for pane in [MemoryMonitor.Pane.trends, .settings] {
+            monitor.pane = pane
+            try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(),
+                       title: "Monitor · \(pane.rawValue.capitalized)", to: directory.appendingPathComponent("monitor-\(pane.rawValue).png"))
+        }
+        monitor.pane = .monitor
         try render(NotchView(monitor: monitor, gap: 180, topHeight: 32, expanded: true, open: {}, close: {}),
                    size: NSSize(width: 400, height: PanelMetrics.size().height + 32),
                    title: "Notch panel · Agents on", to: directory.appendingPathComponent("notch-panel-agents.png"))
         try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(),
                    title: "Menu bar panel · Agents on", to: directory.appendingPathComponent("menubar-panel-agents.png"))
+        let account = monitor.quotas[0].id
+        AppPreferences.shared.pinLimits(["5h", "Week", "Sonnet"], for: account)
+        try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(),
+                   title: "Monitor · Custom limits", to: directory.appendingPathComponent("monitor-custom.png"))
+        let router = SettingsRouter(); router.tab = .limits
+        try renderWindow(SettingsView(monitor: monitor, router: router), scheme: .dark,
+                         title: "Settings · Custom limits", to: directory.appendingPathComponent("settings-custom.png"))
+        AppPreferences.shared.pinLimits([], for: account)
         try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(), scheme: .light,
                    title: "Menu bar panel · Agents on · Light", to: directory.appendingPathComponent("menubar-panel-agents-light.png"))
+        AppPreferences.shared.setColorBlindColors(true)
+        try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(),
+                   title: "Menu bar panel · Agents on · Colour-blind", to: directory.appendingPathComponent("menubar-panel-agents-colorblind.png"))
+        try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(), scheme: .light,
+                   title: "Menu bar panel · Agents on · Colour-blind · Light", to: directory.appendingPathComponent("menubar-panel-agents-colorblind-light.png"))
+        AppPreferences.shared.setColorBlindColors(false)
         // Smaller screen: the panel stops at the default cap and the cards scroll.
         PanelWidgets.shared.setScreenLimit(760)
         try render(PanelView(monitor: monitor, close: {}), size: PanelMetrics.size(),
@@ -63,51 +86,6 @@ enum ScreenshotExport {
 
         try renderWindows(monitor: monitor, directory: directory)
 
-        let now = Date()
-        var bubbles: [(String?, [String])] = []
-        for reading in monitor.quotas {
-            for window in reading.windows.prefix(2) {
-                let row = QuotaWindowRow(window: window, reading: reading, now: now,
-                                         stale: QuotaDisplay.isStale(reading, now: now), color: .accentColor)
-                bubbles.append(("\(QuotaDisplay.accountName(reading)) · \(QuotaDisplay.longLabel(window.label))", row.detailLines))
-            }
-        }
-        let panel = PanelView(monitor: monitor, close: {})
-        bubbles.append(("Memory · \(monitor.memory.pressure.title) pressure", panel.memoryDetail))
-        bubbles.append(("Disk · \(MemoryFormat.string(monitor.disk.free)) free", panel.diskDetail))
-        if let app = monitor.apps.first { bubbles.append((app.app.name, AppRow(row: app, maxBytes: 0, monitor: monitor).detail)) }
-        for session in monitor.agents.sessions.prefix(2) {
-            let row = AgentSessionRow(session: session, now: now, monitor: monitor)
-            bubbles.append(("\(row.project) — \(session.kind.title)", row.detailLines))
-        }
-        if let bucket = monitor.agentBurn.last(where: { $0.tokens.count > 1 }) {
-            let column = BurnColumn(bucket: bucket, kinds: [.claude, .codex], maxTokens: 1)
-            bubbles.append((column.title, column.lines))
-        }
-        for scheme in [ColorScheme.dark, .light] {
-            // Each bubble at the size the live HoverBubble would measure, so
-            // clipping here means clipping on screen.
-            let measured = bubbles.map { bubble -> NSSize in
-                HoverBubble.measure(HoverBubbleChrome(content: HoverDetailText(title: bubble.0, lines: bubble.1))
-                    .environment(\.colorScheme, scheme))
-            }
-            let half = (bubbles.count + 1) / 2
-            let column = { (range: Range<Int>) in
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(range), id: \.self) { index in
-                        HoverBubbleChrome(content: HoverDetailText(title: bubbles[index].0, lines: bubbles[index].1))
-                            .frame(width: measured[index].width, height: measured[index].height, alignment: .topLeading)
-                    }
-                }
-            }
-            let height = { (range: Range<Int>) in range.map { measured[$0].height }.reduce(0, +) + CGFloat(max(0, range.count - 1)) * 10 }
-            let sheet = HStack(alignment: .top, spacing: 12) { column(0..<half); column(half..<bubbles.count) }
-                .padding(12).environment(\.colorScheme, scheme)
-            let size = NSSize(width: HoverBubble.maxWidth * 2 + 36,
-                              height: max(height(0..<half), height(half..<bubbles.count)) + 24)
-            try render(sheet, size: size, scheme: scheme, title: "Hover details",
-                       to: directory.appendingPathComponent("hover-details-\(scheme == .dark ? "dark" : "light").png"))
-        }
     }
 
     /// Welcome, Settings tabs and About at their window content size.

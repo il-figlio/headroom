@@ -87,3 +87,72 @@ private let w = [QuotaWindow(label: "5h", usedFraction: 0.4)]
     #expect(reading("a", windows: [reset]).mostConstrained(now: now) == nil)
     #expect(reading("a").mostConstrained(now: now) == nil)
 }
+
+private struct StubSource: QuotaSource {
+    let provider: AgentKind
+    let credentialPaths: [String] = []
+    func fetch(home: URL) async -> QuotaReading { QuotaReading(provider: provider) }
+}
+
+/// A poll that lands after a sign-in went away keeps only the readings whose
+/// source still has one; named Ante accounts are told apart by account.
+@Test func readingsOfSignInsThatWentAwayAreDropped() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("quota-keep-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: home) }
+    let ante = home.appendingPathComponent(AnteClaudeQuotaSource.executablePath)
+    try FileManager.default.createDirectory(at: ante.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try "#!/bin/sh\nexit 1\n".write(to: ante, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ante.path)
+    let accounts = home.appendingPathComponent(AnteClaudeQuotaSource.directory)
+    try FileManager.default.createDirectory(at: accounts, withIntermediateDirectories: true)
+    try "{}".write(to: accounts.appendingPathComponent("work.json"), atomically: true, encoding: .utf8)
+    let work = AnteClaudeQuotaSource.sources(home: home)
+    #expect(work.map(\.account) == ["work"])
+
+    var claudeCode = QuotaReading(provider: .claude)
+    claudeCode.windows = w
+    let fetched = [reading(nil, windows: w), claudeCode, reading("work", windows: w), reading("personal", windows: w)]
+    #expect(fetched.map(\.id) == ["codex", "claude", "claude/work", "claude/personal"])
+
+    // Claude Code's sign-in went (Keychain use turned off); Codex and one Ante account remain.
+    let remaining: [any QuotaSource] = [StubSource(provider: .codex)] + work
+    #expect(QuotaMerge.keep(fetched, stillOfferedBy: remaining).map(\.id) == ["codex", "claude/work"])
+    // Claude Code's own sign-in is told apart from the Ante accounts.
+    #expect(QuotaMerge.keep(fetched, stillOfferedBy: [StubSource(provider: .claude)]).map(\.id) == ["claude"])
+    // Nothing left, nothing kept; everything left, order and content unchanged.
+    #expect(QuotaMerge.keep(fetched, stillOfferedBy: []).isEmpty)
+    let all: [any QuotaSource] = [StubSource(provider: .codex), StubSource(provider: .claude)] + work
+    #expect(QuotaMerge.keep(Array(fetched.prefix(3)), stillOfferedBy: all).map(\.id) == ["codex", "claude", "claude/work"])
+}
+
+@Test func quotaCacheDropTakesOutOnlyTheNamedReadings() {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("quota-drop-\(UUID().uuidString)/quota-cache.json")
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    QuotaCache.drop(["claude"], at: url)  // nothing there yet: fine
+    #expect(!FileManager.default.fileExists(atPath: url.path))
+
+    var claudeCode = QuotaReading(provider: .claude)
+    claudeCode.windows = w
+    QuotaCache.save([reading(nil, windows: w), claudeCode, reading("work", windows: w)], to: url)
+    #expect(QuotaSources.claudeCodeReadingID == claudeCode.id)
+
+    QuotaCache.drop(["absent"], at: url)
+    #expect(QuotaCache.load(url).map(\.id) == ["codex", "claude", "claude/work"])
+    QuotaCache.drop([QuotaSources.claudeCodeReadingID], at: url)
+    #expect(QuotaCache.load(url).map(\.id) == ["codex", "claude/work"], "the Ante account's reading is another id")
+    // Saving an error-only reading afterwards can't bring the old values back.
+    var failed = QuotaReading(provider: .claude)
+    failed.error = "Claude sign-in expired"
+    QuotaCache.save([reading(nil, windows: w), failed, reading("work", windows: w)], to: url)
+    #expect(QuotaCache.load(url).first { $0.id == "claude" }?.windows.isEmpty == true)
+
+    QuotaCache.drop(["codex", "claude", "claude/work"], at: url)
+    #expect(!FileManager.default.fileExists(atPath: url.path), "an emptied cache is deleted")
+}
+
+/// Turning Keychain use off is counted, so a poll can tell it happened while it ran.
+@Test func keychainForgetsAreCounted() {
+    let before = QuotaSources.keychainForgetCount
+    QuotaSources.forgetKeychainSignIn()
+    #expect(QuotaSources.keychainForgetCount > before)
+}

@@ -5,6 +5,7 @@ public struct ScreenshotFixtures {
     public let memory: SystemMemory
     public let disk: DiskSpace
     public let apps: [AppMemory]
+    public let unattributed: UnattributedMemory
     public let summary: TrendSummary
     public let quotas: [QuotaReading]
     public let agents: AgentSnapshot
@@ -44,6 +45,7 @@ public struct ScreenshotFixtures {
                                        bundleIdentifier: example.1, launchDate: now.addingTimeInterval(-7200))
             return AppMemory(app: identity, bytes: UInt64(example.2 * gb), processCount: example.3, unreadableCount: 0)
         }
+        unattributed = UnattributedMemory(bytes: UInt64((desktop ? 3.1 : 1.46) * gb), processCount: desktop ? 212 : 168, unreadableCount: 0)
         var history = TrendSummary()
         history.sampleCount = 361; history.observedMinutes = 360; history.pressuredMinutes = desktop ? 0 : 42
         history.peakSwap = UInt64(swapGB * gb); history.latestAt = now; history.latestPressure = pressure
@@ -126,7 +128,7 @@ public struct ScreenshotFixtures {
         snapshot.todayCostUSD = 12.39; snapshot.unpricedTokensToday = 1_204_000
         snapshot.scannedAt = now
         agents = snapshot
-        let thisHour = Calendar.current.dateInterval(of: .hour, for: now)?.start ?? now
+        let thisHour = AgentScanner.hourBucket(now)
         agentBurn = (0..<12).map { offset in
             var bucket = HourBurn(hour: thisHour.addingTimeInterval(Double(offset - 11) * hour))
             let claude = Int64([0, 0, 120, 340, 610, 280, 90, 0, 450, 820, 760, 520][offset]) * 1_000

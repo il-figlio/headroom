@@ -144,4 +144,31 @@ import Testing
         #expect(!measured.sessions[1].footprintPartial)
         #expect(measured.sessions[2].footprint == nil)
     }
+
+    /// Too soon for a record, a pressure change is still saved, once.
+    @Test func pressureChangeBetweenRecordsIsNoted() {
+        func note(_ offset: TimeInterval, recorded: Pressure = .normal, noted: Pressure? = nil, fresh: Pressure, history: Bool = true) -> SamplePlan {
+            SamplePlan.decide(now: base.addingTimeInterval(offset), lastRecordedAt: base, recordedPressure: recorded, notedPressure: noted,
+                              freshPressure: fresh, historyEnabled: history, detailed: false, agentsVisible: false, lastAgentScanAt: base,
+                              limitsEnabled: false, lastLimitsPollAt: .distantPast, limitsPollInFlight: false)
+        }
+        #expect(note(3, fresh: .warning).notePressure && !note(3, fresh: .warning).record)
+        #expect(!note(5, noted: .warning, fresh: .warning).notePressure, "already noted")
+        #expect(note(7, noted: .warning, fresh: .normal).notePressure, "and back")
+        #expect(!note(20, fresh: .warning).notePressure, "the record covers it")
+        #expect(!note(3, fresh: .unknown).notePressure)
+        #expect(!note(3, fresh: .warning, history: false).notePressure)
+    }
+
+    /// Opening polls at once, but reopening (or hovering again) soon after doesn't.
+    @Test func openingThePanelPollsAtMostOnceAMinute() {
+        func polls(_ sincePoll: TimeInterval) -> Bool {
+            let last = QuotaPolicy.lastPollAfterOpening(base, now: base.addingTimeInterval(sincePoll))
+            return QuotaPolicy.shouldPoll(enabled: true, inFlight: false, lastPollAt: last, now: base.addingTimeInterval(sincePoll))
+        }
+        #expect(!polls(0) && !polls(5) && !polls(59))
+        #expect(polls(60) && polls(300))
+        #expect(polls(-10), "the clock moved back")
+        #expect(QuotaPolicy.lastPollAfterOpening(.distantPast, now: base) == .distantPast)
+    }
 }

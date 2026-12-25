@@ -8,6 +8,107 @@ download.
 
 ## [Unreleased]
 
+## [1.0.0]
+
+### Added
+- The app list ends with **System and other**: memory of helpers, menu
+  bar apps, and background processes that can't be linked to an app, such as Safari's web
+  pages.
+- Monitor opens from the notch, menu bar, or Dock. Cards and individual
+  accounts expand independently above the app list. In Settings → Limits, choose
+  which time windows and model allowances to show for each account.
+- Settings → Limits notices Claude Code, Codex, and Ante even when they
+  aren't on the app's search path, by checking their usual install places
+  and data folders. When Claude Code is installed but its sign-in can't be
+  used, it explains why and offers Ante, with its install command ready to
+  copy.
+- Opened from Downloads or a disk image, Headroom offers to move itself into
+  Applications and reopen, so it can update itself. It never replaces a
+  different app named Headroom there.
+- Settings → General → Colour-blind colours switches the status colours
+  to the Okabe–Ito palette. Off by default.
+
+### Changed
+- The header shows persistent, directly selectable Monitor, Trends and
+  Settings tabs in one full-width segmented row below the title; the
+  active tab stays selected on repeat click, so Monitor is always one
+  click away.
+- The Limits card keeps usage, refresh and row expansion; the sliders
+  shortcut is gone and limit configuration lives in Settings.
+- The header brand mark and the app icon use the monochrome pulse design
+  from the cross-app design review; the menu-bar template glyph is
+  unchanged.
+- **Memory used** now counts app, wired, and compressed memory without cached
+  files. The memory chart can show a step at the time of the update.
+- Opening the panel, which hovering over the notch also does, refreshes
+  Limits at most once a minute. The refresh button still works right away.
+- Added list prices for newer Claude and OpenAI models, and usage without a
+  known price is now shown next to every cost.
+- Opening Trends or Settings swaps the whole panel below the header for the
+  drawer instead of squeezing the cards and the app list under it, so only
+  one list scrolls at a time.
+- Colour now only says how a reading is doing: green, orange and red.
+  Agents are told apart by name, their burn-chart bars are shades of grey,
+  and plan-usage and app-memory bars stay grey until they need attention.
+- The panel no longer shows detail bubbles on hover. Hovering only
+  highlights a row; the numbers that matter are on the card itself, and
+  Trends & advice has the full breakdown.
+- New app icon: an activity monitor, a cream screen with a live pulse on a
+  dark green tile, replacing the white gauge. The menu bar shows the same
+  mark in one colour that follows the menu bar's light or dark appearance.
+- Limits reads Claude Code's sign-in from the login Keychain only after you
+  press **Connect Claude Code…** in Settings → Limits, which replaces the
+  default-on **Use Claude Code's Keychain sign-in** setting. macOS could show
+  its “wants to use your confidential information” password sheet for a
+  background read even though Headroom asked it not to. Now that sheet can
+  appear only for the read you start with Connect. Background checks read
+  the item only when macOS has already allowed Headroom (Always Allow, in a
+  signed build) and otherwise ask you to connect again. Nobody is connected
+  by the update; `~/.claude/.credentials.json` and Ante's sign-ins work
+  without connecting.
+- Agents parses common UTC timestamps faster on Apple Silicon running
+  macOS 14 or later, without changing saved timestamps or token totals.
+  Intel and macOS 13 use the previous parser.
+
+### Fixed
+- Token totals were wrong after more than 2 MB of a transcript was waiting:
+  too high for Codex, too low for Claude. The backlog is now read in steps.
+- A damaged history database no longer stops recording for good. It is set
+  aside, never deleted, and a new one is started.
+- Disk scans no longer report growth when one of the two readings was
+  partial, and stopping during the last folder no longer saves the scan.
+- Pressure spikes shorter than the sampling interval are recorded.
+- An agent session is no longer matched to an unrelated program that merely
+  has the agent's name in an argument, or to an agent in another folder.
+- The Codex card notices a new sign-in without waiting an hour.
+- The uninstall steps in the README also remove caches and saved window state.
+- Unselected Settings tab labels and the panel's close button now clear
+  the 4.5:1 text-contrast floor in light mode (5.01:1, up from 3.84:1);
+  dark mode is unchanged, and the active drawer disc stays as it was.
+- Opening Trends or Settings no longer lets the cards overlap the chart
+  while the panel animates, and the drawer keeps more room for the cards
+  on short displays like the MacBook Air.
+- Running `--scan`, `--capture`, or `--report` before Headroom was ever
+  opened no longer makes the first launch treat a new install as an
+  existing one. Before, that launch started with Limits on and showed no
+  welcome window.
+- The saved Limits readings a build up to 0.8.0 kept in
+  `~/Library/Application Support/Headroom` are no longer left there when
+  the history move was held up on one launch and finished on the next.
+  While the move is held up, turning Limits off deletes that copy too.
+- Archiving history now saves a complete SQLite snapshot, including committed
+  write-ahead log rows, before clearing the active history. An open reader
+  can finish, and a busy writer leaves history unchanged for a later retry.
+- An install from before 0.9.0 whose history couldn't move on its first
+  launch of this version is no longer treated as a new install, so it keeps
+  Limits on and doesn't see the welcome window.
+- A folder named `log.md` in `~/Library/Application Support/Headroom` (which
+  another app could keep there) always counts as not Headroom's. Before, the
+  answer could depend on an unrelated earlier error and hold up the history
+  move.
+- A Limits reading whose sign-in went away while it was being fetched (for
+  example after signing out) is no longer shown or saved.
+
 ## [0.9.0] - 2026-11-28
 
 ### Added

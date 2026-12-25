@@ -50,6 +50,28 @@ private final class FixtureProvider: AgentProvider, ModelTokenTracking {
         return #"{"type":"assistant","sessionId":"\#(id)","cwd":"/tmp/proj","isSidechain":\#(sidechain),"timestamp":"\#(iso(date))","message":{"model":"\#(model)","role":"assistant","content":[\#(toolBlocks)],"usage":{"input_tokens":\#(input),"output_tokens":\#(output),"cache_read_input_tokens":\#(cacheRead),"cache_creation_input_tokens":\#(cacheWrite)}}}"#
     }
 
+    @Test func timestampFastPathMatchesLegacyDateValues() {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plain = ISO8601DateFormatter()
+        let timestamps = [
+            "2000-02-29T23:59:59Z", "2026-11-24T10:12:34.1Z", "2026-11-24T10:12:34.12Z",
+            "2026-11-24T10:12:34.123456Z", "2026-11-24T10:59:59.99999999Z", "2026-11-24T10:59:59.999999999Z",
+            "2038-01-19T03:14:07.001Z", "2100-03-01T00:00:00.123Z", "2999-12-31T23:59:59.999Z",
+            "1999-12-31T23:59:59.123Z", "2026-11-24T10:12:34.123+01:30",
+            "2026-11-24T10:12:34+0000", "2026-11-24T10:12:34z", "2026-11-24T10:12:34.1234567890Z",
+            "2026-11-24T10:12:34.123Zsuffix", "2026-02-30T10:12:34.123Z",
+            "2026-11-24T10:12:60.123Z", "2026-11-24T24:00:00Z", "2026-13-24T10:12:34Z",
+            "2026-11-24T10:99:34Z", "2026-11-00T00:00:00Z", "2026-11-24T10:12:34.éZ", "not a timestamp",
+        ]
+        for timestamp in timestamps {
+            let expected = fractional.date(from: timestamp) ?? plain.date(from: timestamp)
+            #expect(AgentLine.date(timestamp) == expected, "\(timestamp)")
+        }
+        #expect(AgentLine.date(NSNumber(value: 1_800_000_000)) == now)
+        #expect(AgentLine.date(NSNumber(value: 1_800_000_000_125 as Int64)) == now.addingTimeInterval(0.125))
+    }
+
     @Test func claudeParseAccumulatesUsageAndSkipsSidechainTools() {
         let provider = ClaudeCodeProvider()
         var session = AgentSession(kind: .claude, sessionId: "s1", projectDir: "", filePath: "/tmp/x/s1.jsonl")

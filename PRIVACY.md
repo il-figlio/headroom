@@ -28,10 +28,15 @@ Headroom also writes a readable report, `log.md`, to the same folder and
 rewrites it from the current history. You can pause recording from the
 Trends window.
 
-**Archives.** When you archive the history from the Trends window, the
-database and `log.md` are moved to an `Archives` folder inside the data
-folder. Headroom never deletes or prunes an archive; it stays until you
-delete it.
+**Damaged history.** If SQLite reports that the history database is damaged,
+Headroom moves it, unchanged, into a `Damaged` folder inside the data folder,
+tells you, and starts a new one. Like an archive, the old copy stays until
+you delete it.
+
+**Archives.** When you archive the history from the Trends window, Headroom
+saves a database snapshot and a copy of `log.md` in an `Archives` folder
+inside the data folder before resetting the active history. Headroom never
+deletes or prunes an archive; it stays until you delete it.
 
 **Disk consumer scan.** The scan runs only when you press the scan button
 in the Trends window (**Scan consumers** the first time, **Rescan** after
@@ -72,8 +77,10 @@ transcripts in these folders, if they exist: `~/.claude`, `~/.codex`,
   code, and tool output are not stored.
 - To tell which sessions are still running, Headroom reads the process list
   with `/bin/ps`, which includes each process's command line, and stops
-  waiting for it after a time limit. The list is used in memory to match
-  agents to their transcripts and isn't stored.
+  waiting for it after a time limit. For processes whose command line
+  mentions a coding agent, it also asks macOS for the program's path and
+  working folder. All of this is used in memory to match agents to their
+  transcripts and isn't stored.
 - Session metadata, the transcript file paths, and hourly token totals are
   stored in the local history database. Hourly totals older than 30 days
   are deleted, and a session's row (its project folder and transcript path
@@ -98,9 +105,11 @@ about them.
 On new installs, Limits is off until you turn it on. While it is off,
 Headroom reads no sign-ins, runs no command-line tools, and makes no usage
 requests. It doesn't look for sign-ins either: Settings doesn't check
-whether a sign-in file or Keychain item exists and doesn't list Ante
-account names. Turning Limits off forgets any token held in memory and
-deletes `quota-cache.json`. When Limits is on, Headroom shows your Codex
+whether a sign-in file or agent tool exists and doesn't list Ante
+account names. If you customize Monitor, Headroom saves the account and
+window labels you choose in local preferences. Turning Limits off clears
+those choices, forgets any token held in memory and deletes `quota-cache.json`.
+When Limits is on, Headroom shows your Codex
 and Claude plan usage by reusing sign-ins that are already on your Mac. It
 never asks for a password, never creates a sign-in of its own, and never
 refreshes, rotates, writes, or copies a provider's token.
@@ -115,7 +124,6 @@ which Headroom doesn't do.
 | Codex (ChatGPT plan) | `~/.codex/auth.json`, written by the Codex CLI, opened read-only: the access token and account ID | `https://chatgpt.com/backend-api/wham/usage` |
 | Claude (Claude Code sign-in, file) | `~/.claude/.credentials.json`, if it exists: the access token, its expiry, and the plan name. Tried first | `https://api.anthropic.com/api/oauth/usage` |
 | Claude (Ante single sign-in) | `~/.ante/auth/credentials/oauth/anthropic.json`, Ante's original single-file sign-in, if it exists. Tried second | `https://api.anthropic.com/api/oauth/usage` |
-| Claude (Claude Code sign-in, Keychain) | The `Claude Code-credentials` item in your login Keychain, read only when neither file gives a usable token (missing, in a format Headroom doesn't read, or expired). Headroom checks that the item exists and when it last changed without reading its contents, and reads the token only to make the usage request. It never shows a Keychain prompt. Turn this off with **Use Claude Code's Keychain sign-in** in Settings → Limits (on by default) | `https://api.anthropic.com/api/oauth/usage` |
 | Claude accounts in Ante (for example Personal and Work) | Requires the Ante CLI at `~/.ante/bin/ante`. Headroom lists only the **file names** in `~/.ante/auth/credentials/oauth/anthropic/`, which are the account names. The files themselves aren't opened | No direct connection. Headroom runs `~/.ante/bin/ante usage anthropic/<account> --json`, stops it after 20 seconds, and Ante fetches the usage itself |
 
 Details:
@@ -126,14 +134,21 @@ Details:
 - Both the Codex and the Claude requests identify themselves as `Headroom`.
 - Usage requests don't follow redirects, so a token is sent only to the
   address in the table.
-- The Keychain is never read in a way that can prompt you: if macOS would
-  need to ask for permission, the read fails and Limits shows that Claude
-  usage is unavailable. With **Use Claude Code's Keychain sign-in** turned
-  off, Headroom doesn't touch the Keychain at all, and turning it off drops
-  a token that came from the Keychain right away.
+- Headroom reads the login Keychain only for Claude Code's
+  `Claude Code-credentials` item, and only after you press
+  **Connect Claude Code…** in Settings → Limits. macOS then asks whether to
+  allow it. Afterwards, background checks first inspect the item's access
+  list without reading it, and read it only when macOS has already allowed
+  Headroom, so they can't cause a Keychain prompt. **Disconnect** stops
+  every Keychain read and drops the token from memory.
+- While Limits is on, Settings checks whether Claude Code, Codex, and Ante
+  are installed, by looking for their command-line tools in the usual
+  install places (such as `/opt/homebrew/bin` and `~/.local/bin`) and for
+  their folders (`~/.claude`, `~/.codex`, `~/.ante`). It checks only that
+  they exist; nothing is opened or run.
 - When a sign-in changes (for example, after Claude Code renews it or you
-  sign in to a different account), Headroom notices from the file's or
-  Keychain item's modification time, without reading the secret to check.
+  sign in to a different account), Headroom notices from the file's
+  modification time, without reading it to check.
   It notices on the next poll even if the previous token still works, so
   Limits then shows the new account.
 - While any named Ante account exists, Headroom shows those accounts and
@@ -146,12 +161,13 @@ Details:
   names, and credit balance) are saved to `quota-cache.json` in Headroom's
   data folder so they show instantly after relaunch. No tokens are saved.
   The file is deleted when you turn Limits off, and also while Limits is on
-  once no sign-in is left (you signed out of the tools, or turned off
-  Keychain use and the Keychain item was the only sign-in); the Limits card
+  once no sign-in is left (you signed out of the tools); the Limits card
   is then cleared and anything held in memory is forgotten.
-- Polling happens about every 15 minutes and when you open the panel, and
-  stops while a provider asks Headroom to back off (rate limits are
-  honored).
+- Polling happens about every 15 minutes and when the panel opens, which
+  includes hovering over the notch. Opening it polls again only if at least
+  a minute has passed since the last poll; the card's refresh button polls
+  right away. Polling stops while a provider asks Headroom to back off (rate
+  limits are honored).
 - If no sign-in exists, Headroom makes no Limits requests.
 
 **These endpoints are unofficial.** They are the private, undocumented
@@ -203,7 +219,8 @@ labels the folders it couldn't read as partial.
 ## Removing your data
 
 Quit Headroom, then delete `~/Library/Application Support/org.headroom.app/` and run
-`defaults delete org.headroom.app`. See
+`defaults delete org.headroom.app`. macOS also keeps small cache and
+window-state files for the app. See
 [Uninstall](README.md#uninstall) for the full steps.
 
 ## Questions

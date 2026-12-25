@@ -4,6 +4,8 @@ import contextlib
 import io
 import json
 import pathlib
+import plistlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -114,17 +116,53 @@ class PublishChecks(unittest.TestCase):
         release.FEED.unlink()
         self.refuses('run appcast first')
 
-    def test_appcast_archive_signature_must_match_zip(self):
-        # Bypass cryptography only; exercise actual feed parsing and ZIP validation.
+    def write_feed(self, minimum_system):
         signed = (f'<rss xmlns:sparkle="{release.SPARKLE_NS}"><channel><item>'
                   f'<sparkle:version>{release.BUILD}</sparkle:version>'
                   f'<sparkle:shortVersionString>{release.VERSION}</sparkle:shortVersionString>'
+                  f'<sparkle:minimumSystemVersion>{minimum_system}</sparkle:minimumSystemVersion>'
                   f'<enclosure url="{release.PUBLIC_URL}" length="{release.ZIP.stat().st_size}" '
                   'sparkle:installationType="application" sparkle:edSignature="AAAA"/>'
                   '</item></channel></rss>').encode()
         release.FEED.write_bytes(signed + f'<!-- sparkle-signatures: edSignature: AAAA length: {len(signed)} -->'.encode())
+
+    def test_appcast_archive_signature_must_match_zip(self):
+        # Bypass cryptography only; exercise actual feed parsing and ZIP validation.
+        self.write_feed(release.CONFIG['MIN_MACOS'])
         with patch.object(release.ed25519, 'verify', side_effect=[True, False]):
             self.refuses('Enclosure edSignature does not verify against the ZIP')
+
+    def test_appcast_minimum_system_matches_release(self):
+        self.write_feed('99.0')
+        with patch.object(release.ed25519, 'verify', return_value=True):
+            self.refuses('Appcast minimum system version')
+
+    def test_app_requires_update_verification_before_extraction(self):
+        app = self.notes.parent / 'Headroom.app'
+        plist = app / 'Contents/Info.plist'
+        plist.parent.mkdir(parents=True)
+        template = (release.ROOT / 'Resources/Info.plist.in').read_text()
+        info = plistlib.loads(release.appconfig.render(template, release.CONFIG).encode())
+        plist.write_bytes(plistlib.dumps(info))
+        release.check_app_info(app)
+        del info['SUVerifyUpdateBeforeExtraction']
+        plist.write_bytes(plistlib.dumps(info))
+        with self.assertRaisesRegex(release.Failure, 'SUVerifyUpdateBeforeExtraction'):
+            release.check_app_info(app)
+
+    def test_app_ships_both_license_notices(self):
+        app = self.notes.parent / release.APP.name
+        resources = app / 'Contents/Resources'
+        project_notice = f'{release.APP_NAME}-LICENSE'
+        resources.mkdir(parents=True)
+        (resources / 'Sparkle-LICENSE').write_bytes((release.ROOT / 'Resources/Sparkle-LICENSE').read_bytes())
+        with self.assertRaisesRegex(release.Failure, re.escape(project_notice)):
+            release.check_bundled_licenses(app)
+        (resources / project_notice).write_bytes((release.ROOT / 'LICENSE').read_bytes())
+        release.check_bundled_licenses(app)
+        (resources / 'Sparkle-LICENSE').write_text('Incorrect notice')
+        with self.assertRaisesRegex(release.Failure, 'Sparkle-LICENSE'):
+            release.check_bundled_licenses(app)
 
     def test_non_distribution_dmg(self):
         with patch.object(release, 'check_feed'):

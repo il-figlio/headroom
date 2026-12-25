@@ -119,6 +119,12 @@ public struct AgentSession: Identifiable, Codable, Sendable {
     public init(kind: AgentKind, sessionId: String, projectDir: String, filePath: String) {
         self.kind = kind; self.sessionId = sessionId; self.projectDir = projectDir; self.filePath = filePath
     }
+    /// Estimated cost for a narrow column: "≥" when part of the usage has no
+    /// known price, "no price" when none of it has; nil with nothing to price.
+    public var spend: String? {
+        guard let costUSD else { return unpricedTokens > 0 ? "no price" : nil }
+        return (unpricedTokens > 0 ? "≥ " : "") + TokenFormat.usd(costUSD)
+    }
     public var toolTotal: Int { tools.values.reduce(0, +) }
 }
 
@@ -130,6 +136,15 @@ public struct HourBurn: Identifiable, Sendable, Equatable {
     public var tokens: [AgentKind: Int64] = [:]
     public var cost: [AgentKind: Double] = [:]
     public init(hour: Date) { self.hour = hour }
+
+    /// Stored hours are sparse. Leave gaps in the chart instead of moving old work into today.
+    public static func trailingTwelve(_ buckets: [HourBurn], now: Date) -> [HourBurn] {
+        let end = AgentScanner.hourBucket(now)
+        return (-11...0).map { offset in
+            let hour = end.addingTimeInterval(Double(offset) * 3600)
+            return buckets.first { $0.hour == hour } ?? HourBurn(hour: hour)
+        }
+    }
 }
 
 /// A detected agent installation root (may or may not have sessions).
@@ -166,6 +181,9 @@ public struct AgentSnapshot: Sendable {
     /// carry no pid and no footprint, health comes from transcript activity
     /// alone, and "nothing running" isn't a claim the snapshot can make.
     public var processListAvailable = true
+    /// Transcripts hold more unread data than one scan reads; the totals
+    /// rise as the next scans get through it.
+    public var catchingUp = false
     public init() {}
     public var live: [AgentSession] { sessions.filter { $0.health == .live || $0.health == .stuck } }
     /// Running agent processes and their summed footprint, counted per
@@ -194,6 +212,17 @@ public struct AgentSnapshot: Sendable {
             processes += min(count, free)
         }
         return (processes, footprints.values.reduce(0, +), footprints.count)
+    }
+    /// Today's spend in a few words. Tokens without a known price are always
+    /// named, so an estimate never passes for the whole amount; their number
+    /// is a lower bound (see `unpricedTokensToday`).
+    public var spendToday: String {
+        guard let cost = todayCostUSD else {
+            let tokens = "\(TokenFormat.compact(todayTokens)) tokens today"
+            return unpricedTokensToday > 0 ? tokens + ", no known price" : tokens
+        }
+        return "~\(TokenFormat.usd(cost)) today"
+            + (unpricedTokensToday > 0 ? ", ≥ \(TokenFormat.compact(unpricedTokensToday)) tokens unpriced" : "")
     }
     public var attentionCount: Int { sessions.filter { $0.health == .stuck || $0.health == .zombie }.count }
     public var byKindToday: [AgentKind: Int] {
@@ -233,8 +262,28 @@ public struct AgentSnapshot: Sendable {
     }
 }
 
+/// Compact token and cost formatting shared by the agents views.
+public enum TokenFormat {
+    public static func compact(_ tokens: Int64) -> String {
+        switch tokens {
+        case ..<1_000: return "\(tokens)"
+        case ..<1_000_000: return String(format: "%.1fK", Double(tokens) / 1_000)
+        case ..<1_000_000_000: return String(format: "%.1fM", Double(tokens) / 1_000_000)
+        default: return String(format: "%.1fB", Double(tokens) / 1_000_000_000)
+        }
+    }
+    public static func usd(_ value: Double) -> String {
+        if value <= 0 { return "$0.00" }
+        if value < 0.01 { return "<$0.01" }
+        return String(format: "$%.2f", value)
+    }
+}
+
 public struct PriceRate: Sendable {
-    public var input, output, cacheRead, cacheWrite: Double // per million tokens
+    public var input, output, cacheRead: Double // per million tokens
+    /// nil when the provider lists no cache-write price; usage that has cache
+    /// writes is then unpriced.
+    public var cacheWrite: Double?
 }
 
 /// Versioned price table. Unknown models return nil and land in `unpriced`
@@ -251,16 +300,54 @@ public enum AgentPricing {
             ("claude-sonnet-4", .init(input: 3.0, output: 15.0, cacheRead: 0.30, cacheWrite: 3.75)),
             ("claude-haiku-4", .init(input: 1.0, output: 5.0, cacheRead: 0.10, cacheWrite: 1.25)),
         ]
-    /// Family-prefix match. Returns nil when we don't know the price.
+    /// Newer models, matched by their exact id (or that id plus a date), so a
+    /// later model never inherits an older one's price.
+    ///
+    /// Anthropic, https://platform.claude.com/docs/en/about-claude/pricing,
+    /// read 2026-12-24. Standard API prices; cache writes at the 5-minute
+    /// price, so one-hour cache writes and fast mode cost more than estimated.
+    /// Left out: claude-haiku-5-5, whose price depends on each request's
+    /// prompt length, which session totals don't keep.
+    ///
+    /// OpenAI, https://developers.openai.com/api/docs/pricing, read
+    /// 2026-12-24. Standard tier; these list no cache-write price. Left out:
+    /// gpt-5.4, gpt-5.5 and gpt-5.6, which have a higher price for long
+    /// prompts (Codex's running totals don't say which requests were long),
+    /// and gpt-5 and gpt-5-codex, which the page no longer lists.
+    private static let exact: [String: PriceRate] = [
+        "claude-fable-5-2": .init(input: 8, output: 40, cacheRead: 0.20, cacheWrite: 10),
+        "claude-mythos-5-2": .init(input: 8, output: 40, cacheRead: 0.20, cacheWrite: 10),
+        "claude-fable-5-1": .init(input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.50),
+        "claude-mythos-5-1": .init(input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.50),
+        "claude-fable-5": .init(input: 10, output: 50, cacheRead: 1, cacheWrite: 12.50),
+        "claude-mythos-5": .init(input: 10, output: 50, cacheRead: 1, cacheWrite: 12.50),
+        "claude-opus-5-6": .init(input: 4, output: 20, cacheRead: 0.20, cacheWrite: 5),
+        "claude-opus-5-5": .init(input: 4, output: 20, cacheRead: 0.20, cacheWrite: 5),
+        "claude-opus-5": .init(input: 5, output: 25, cacheRead: 0.50, cacheWrite: 6.25),
+        "claude-sonnet-5-6": .init(input: 2, output: 10, cacheRead: 0.10, cacheWrite: 2.50),
+        "claude-sonnet-5-5": .init(input: 2, output: 10, cacheRead: 0.10, cacheWrite: 2.50),
+        "claude-sonnet-5": .init(input: 2, output: 10, cacheRead: 0.20, cacheWrite: 2.50),
+        "gpt-5.4-mini": .init(input: 0.75, output: 4.50, cacheRead: 0.075),
+        "gpt-5.4-nano": .init(input: 0.20, output: 1.25, cacheRead: 0.02),
+        "gpt-5.3-codex": .init(input: 1.75, output: 14, cacheRead: 0.175),
+        "gpt-5.2": .init(input: 1.75, output: 14, cacheRead: 0.175),
+        "gpt-5.1": .init(input: 1.25, output: 10, cacheRead: 0.125),
+    ]
+    /// Without a trailing -YYYYMMDD or -YYYY-MM-DD.
+    private static func undated(_ model: String) -> String {
+        model.replacingOccurrences(of: #"-20\d{2}-?\d{2}-?\d{2}$"#, with: "", options: .regularExpression)
+    }
+    /// Returns nil when we don't know the price. Claude 4 models match by family prefix.
     public static func rate(for model: String) -> PriceRate? {
         let m = model.lowercased()
+        if let rate = exact[undated(m)] { return rate }
         for (pattern, rate) in table where m.hasPrefix(pattern) { return rate }
         return nil
     }
     public static func cost(_ usage: TokenUsage, model: String) -> Double? {
-        guard let r = rate(for: model) else { return nil }
+        guard let r = rate(for: model), usage.cacheWrite == 0 || r.cacheWrite != nil else { return nil }
         return (Double(usage.input) * r.input + Double(usage.output) * r.output
-              + Double(usage.cacheRead) * r.cacheRead + Double(usage.cacheWrite) * r.cacheWrite) / 1_000_000
+              + Double(usage.cacheRead) * r.cacheRead + Double(usage.cacheWrite) * (r.cacheWrite ?? 0)) / 1_000_000
     }
 }
 
@@ -281,12 +368,18 @@ public struct AgentLineEvent: Sendable {
     /// tell the same line being read again (a retried scan) from a second
     /// copy of the message elsewhere. Nil when a line is parsed on its own.
     public var lineOffset: Int64?
+    /// Input and output. The scanner sets it while a session that began
+    /// partway through its file hasn't met a cumulative counter: the first
+    /// one also covers usage from before the session, so a provider that
+    /// reads such counters takes it as the starting point, reports no tokens
+    /// for it, and clears this.
+    public var counterIsBaseline = false
     public init() {}
 }
 
 /// A provider discovers session files for one agent family and normalizes
 /// transcript lines into session state. Implementations must be cheap:
-/// files are read tail-only (offset-resume) and never in full twice.
+/// files are read forward from a saved offset and never in full twice.
 public protocol AgentProvider {
     var kind: AgentKind { get }
     /// Artifact roots this provider watches (e.g. ~/.claude).

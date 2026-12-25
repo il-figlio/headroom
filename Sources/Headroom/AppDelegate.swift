@@ -8,9 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let popover = NSPopover()
     private var notch: NotchController?
     private var fallback: NotchPanel?
-    private var historyWindow: NSWindow?
     private let windows = UtilityWindows()
-    private let settingsRouter = SettingsRouter()
     private var eventMonitors: [Any] = []
     /// This launch couldn't finish moving history out of the legacy folder.
     private let historyMoveBlocked: Bool
@@ -27,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             NSApp.terminate(nil); return
         }
         NSApp.setActivationPolicy(.accessory)
+        if !ScreenshotExport.active { MoveToApplications.offerIfNeeded() }
         // Settles first-launch state before anything this launch writes preferences.
         let preferences = AppPreferences.shared
         monitor = MemoryMonitor(historyMoveBlocked: historyMoveBlocked)
@@ -39,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentSize = PanelMetrics.size()
         PanelWidgets.shared.changed = { [weak self] in self?.resizePanels(); self?.monitor.widgetsChanged() }
         preferences.changed = { [weak self] in self?.resizePanels(); self?.monitor.limitsChanged() }
+        preferences.pinsChanged = { [weak self] in self?.resizePanels() }
+        preferences.colorsChanged = { [weak self] in self?.updateIndicator() }
+        preferences.claudeCodeReadingForgotten = { [weak self] in self?.monitor.dropClaudeCodeReading() }
         popover.contentViewController = NSHostingController(rootView: PanelView(monitor: monitor, close: { [weak self] in self?.closePanel() }))
         monitor.changed = { [weak self] in self?.updateIndicator() }
         monitor.placementChanged = { [weak self] in self?.place() }
@@ -51,9 +53,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.closePanel()
             self?.monitor.updater.check()
         }
-        monitor.showHistory = { [weak self] in self?.showHistory() }
-        monitor.showSettings = { [weak self] tab in self?.showSettings(tab) }
-        monitor.showAbout = { [weak self] in self?.showAbout() }
         installMainMenu()
         NotificationCenter.default.addObserver(self, selector: #selector(place), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         if let global = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
@@ -62,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }) { eventMonitors.append(global) }
         if let local = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown], handler: { [weak self] event in
             guard let self, !self.monitor.alertVisible, !self.monitor.menuTracking else { return event }
-            // Esc in Settings, Welcome, About or Trends closes that window instead.
+            // Esc in Welcome closes that window instead.
             if event.type == .keyDown && event.keyCode == 53 && !(event.window is UtilityWindow) { self.closePanel(); return nil }
             if event.type != .keyDown, event.window !== self.popover.contentViewController?.view.window,
                event.window !== self.fallback,
@@ -76,15 +75,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             preferences.welcomePresented()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.showWelcome() }
         }
-        if CommandLine.arguments.contains("--show-panel") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.togglePanel() }
-        }
-        if CommandLine.arguments.contains("--show-trends") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.showHistory() }
+        let trends = CommandLine.arguments.contains("--show-trends")
+        if trends || CommandLine.arguments.contains("--show-panel") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                if trends { self.monitor.pane = .trends }
+                self.togglePanel()
+            }
         }
     }
     @objc private func place() {
         closePanel(); notch?.dispose(); notch = nil
+        let dock = monitor.placement == .dock
+        NSApp.setActivationPolicy(dock ? .regular : .accessory)
+        if dock { status.isVisible = false; return }
         let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 && $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil }
         if monitor.placement.usesNotch(available: screen != nil), let screen {
             notch = NotchController(screen: screen, monitor: monitor)
@@ -99,12 +102,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func togglePanel() {
         if let notch { notch.openPinned(); return }
         if popover.isShown || fallback?.isVisible == true { closePanel(); return }
-        guard let button = status.button else { return }
         // No display attached (a headless Mac reopened with `open -a` or by
         // a login item): there is nowhere to show the panel.
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         monitor.setDetailed(true)
-        if let window = button.window, window.isVisible,
+        if monitor.placement != .dock, let button = status.button, let window = button.window, window.isVisible,
            NSScreen.screens.contains(where: { $0.frame.intersects(window.frame) }) {
             PanelMetrics.setScreen(window.screen ?? NSScreen.main)
             popover.contentSize = PanelMetrics.size()
@@ -114,10 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             // macOS can hide menu extras when the menu bar runs out of room.
             // Opening the app from Finder must still give access to its controls.
             PanelMetrics.setScreen(screen)
-            let size = PanelMetrics.size()
-            let frame = NSRect(x: screen.visibleFrame.maxX - size.width - 16,
-                               y: screen.visibleFrame.maxY - size.height - 16,
-                               width: size.width, height: size.height)
+            let frame = panelFrame(on: screen)
             let panel = NotchPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = true
             panel.level = .popUpMenu; panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false
@@ -127,34 +126,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
     }
+    private func panelFrame(on screen: NSScreen) -> NSRect {
+        let size = PanelMetrics.size(), bounds = screen.visibleFrame
+        let dock = monitor.placement == .dock
+        return NSRect(x: dock ? bounds.midX - size.width / 2 : bounds.maxX - size.width - 16,
+                      y: dock ? bounds.minY + 12 : bounds.maxY - size.height - 12,
+                      width: size.width, height: size.height)
+    }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { togglePanel() }
+        guard monitor != nil else { return true }
+        if monitor.placement == .dock {
+            if let fallback { fallback.makeKeyAndOrderFront(nil) } else { togglePanel() }
+        } else if !flag { togglePanel() }
         return true
-    }
-    private func showHistory() {
-        closePanel()
-        if historyWindow == nil {
-            let window = UtilityWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            window.title = "Headroom · Trends"
-            window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: HistoryView(monitor: monitor))
-            window.center()
-            historyWindow = window
-        }
-        historyWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-    func showSettings(_ tab: SettingsTab? = nil) {
-        closePanel()
-        if let tab { settingsRouter.tab = tab }
-        windows.show(.settings, title: "Headroom Settings") {
-            SettingsView(monitor: monitor, router: settingsRouter, showAbout: { [weak self] in self?.showAbout() })
-        }
-    }
-    func showAbout() {
-        closePanel()
-        windows.show(.about, title: "About Headroom") { AboutView() }
     }
     private func showWelcome() {
         closePanel()
@@ -163,8 +147,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             WelcomeView(monitor: monitor, updater: monitor.updater, notch: notch, done: { [weak self] in self?.windows.close(.welcome) })
         }
     }
-    @objc private func openSettingsFromMenu(_ sender: Any?) { showSettings() }
-    @objc private func openAboutFromMenu(_ sender: Any?) { showAbout() }
+    @objc private func openSettingsFromMenu(_ sender: Any?) {
+        if !popover.isShown && fallback == nil { togglePanel() }
+        monitor.pane = .settings
+    }
+    @objc private func openAboutFromMenu(_ sender: Any?) {
+        openSettingsFromMenu(sender)
+        monitor.settings.tab = .about
+    }
     /// Never shown (accessory apps have no menu bar), but its key equivalents
     /// still work while Headroom is active: ⌘, ⌘Q, and editing in text fields.
     private func installMainMenu() {
@@ -200,10 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if notch == nil { PanelMetrics.setScreen(fallback?.screen ?? status.button?.window?.screen ?? NSScreen.main) }
         popover.contentSize = PanelMetrics.size()
         if let fallback, let screen = fallback.screen ?? NSScreen.main ?? NSScreen.screens.first {
-            let size = PanelMetrics.size()
-            fallback.setFrame(NSRect(x: screen.visibleFrame.maxX - size.width - 16,
-                                     y: screen.visibleFrame.maxY - size.height - 16,
-                                     width: size.width, height: size.height), display: true)
+            fallback.setFrame(panelFrame(on: screen), display: true)
         }
         notch?.refresh()
     }

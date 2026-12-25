@@ -103,6 +103,8 @@ private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self
 private enum SQLValue { case text(String), number(Double), integer(Int64), null }
 private struct HistoryError: LocalizedError {
     let detail: String
+    /// SQLite's result code, when SQLite reported the problem.
+    var code: Int32 = SQLITE_OK
     var errorDescription: String? { detail }
 }
 
@@ -123,7 +125,7 @@ public final class HistoryStore {
     /// Written to the new folder before the first file moves and removed after
     /// the last, so a launch that finds it finishes an interrupted move.
     static let migrationMarker = ".moving-from-legacy-folder"
-    private static let databaseName = "history.sqlite"
+    static let databaseName = "history.sqlite"
     private static let databaseSidecars = ["history.sqlite-wal", "history.sqlite-shm"]
 
     /// What a launch should do about the legacy folder.
@@ -161,11 +163,27 @@ public final class HistoryStore {
         let hasHistory = fm.fileExists(atPath: current.appendingPathComponent(databaseName).path)
             || fm.fileExists(atPath: current.appendingPathComponent("log.md").path)
         guard interrupted || !hasHistory else { return false }
+        let log = legacy.appendingPathComponent("log.md")
+        // A folder named log.md is not a log this app wrote. Opening one
+        // fails with an error that names no cause, so it is ruled out first.
+        var isFolder: ObjCBool = false
+        if fm.fileExists(atPath: log.path, isDirectory: &isFolder), isFolder.boolValue { return false }
         let handle: FileHandle
-        do { handle = try FileHandle(forReadingFrom: legacy.appendingPathComponent("log.md")) }
+        do { handle = try FileHandle(forReadingFrom: log) }
         catch where isNotReadableLog(error) { return false }
         defer { try? handle.close() }
         let prefix = try handle.read(upToCount: legacyLogHeader.utf8.count) ?? Data()
+        return String(decoding: prefix, as: UTF8.self) == legacyLogHeader
+    }
+
+    /// True when the legacy folder holds a log.md this app wrote: the proof
+    /// that a build up to 0.8.0 ran here, also while its files are still
+    /// waiting to move. Any doubt (missing, unreadable, another app's) is
+    /// false, because the answer decides whether Limits starts switched on.
+    public static func legacyLogIsOurs(in legacy: URL = legacyDirectory) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: legacy.appendingPathComponent("log.md")) else { return false }
+        defer { try? handle.close() }
+        guard let prefix = try? handle.read(upToCount: legacyLogHeader.utf8.count) else { return false }
         return String(decoding: prefix, as: UTF8.self) == legacyLogHeader
     }
 
@@ -241,7 +259,7 @@ public final class HistoryStore {
             }
             // A database that is busy belongs to a copy that is still running; a later launch moves it.
             guard try moveDatabase(&work, from: legacy, to: current) else { return .blocked }
-            try work.move(legacy.appendingPathComponent("quota-cache.json"), to: current.appendingPathComponent("quota-cache.json"))
+            try moveQuotaCache(&work, from: legacy, to: current)
             try moveArchives(&work, from: legacy, to: current)
             // A failed rename is retried by the next launch, which needs log.md and the marker in place.
             guard !work.failed else { return .blocked }
@@ -251,6 +269,43 @@ public final class HistoryStore {
             if !work.failed { try work.remove(marker) }
             return work.failed ? .blocked : .completed
         } catch { return .blocked }
+    }
+
+    static let quotaCacheName = "quota-cache.json"
+
+    /// The saved Limits readings move like the other files, unless the new
+    /// folder already has a cache: a launch whose move was blocked saves one
+    /// there when a poll lands. That one is newer, and nothing in the new
+    /// folder is replaced, so the legacy copy is deleted instead. It is a
+    /// cache the next poll rebuilds, and left behind it would stay for good
+    /// with its plan and account names: log.md moves next, and with it the
+    /// only proof that the legacy folder is this app's.
+    private static func moveQuotaCache(_ work: inout LegacyMove, from legacy: URL, to current: URL) throws {
+        let source = legacy.appendingPathComponent(quotaCacheName)
+        let destination = current.appendingPathComponent(quotaCacheName)
+        guard work.exists(source), !work.isDirectory(source) else { return }
+        try work.move(source, to: destination)
+        guard work.exists(source) else { return }
+        guard work.exists(destination), !work.isDirectory(destination) else {
+            // Keep the ownership log and the only cache so the move can retry.
+            work.failed = true
+            return
+        }
+        try work.spend()
+        QuotaCache.remove(source)
+        if work.exists(source) { work.failed = true }
+    }
+
+    /// The saved Limits readings a build up to 0.8.0 left in the legacy
+    /// folder, while they are still there: nil unless the folder is this
+    /// app's (`legacyLogIsOurs`) and holds the file. While a move is blocked,
+    /// whatever clears the saved readings clears this copy too.
+    public static func legacyQuotaCache(in legacy: URL = legacyDirectory) -> URL? {
+        let cache = legacy.appendingPathComponent(quotaCacheName)
+        var isFolder: ObjCBool = false
+        guard legacyLogIsOurs(in: legacy),
+              FileManager.default.fileExists(atPath: cache.path, isDirectory: &isFolder), !isFolder.boolValue else { return nil }
+        return cache
     }
 
     /// Finder's .DS_Store doesn't count as content.
@@ -399,6 +454,11 @@ public final class HistoryStore {
     /// When agent_usage and agent_sessions last had the 30-day limit applied
     /// (on open, then by record() at most once a day); nil until it succeeds.
     private var agentRowsPrunedAt: Date?
+    /// The database file this store opened, to tell it from a later one at the same path.
+    private(set) var openedFile: AgentFileID?
+    /// The newest pressure this store wrote, in a sample or as an event of
+    /// its own; nil until it writes one.
+    private var notedPressure: Pressure?
     /// record() ages agent rows this often. They only grow while Agents is on,
     /// and then each scan prunes them too.
     static let agentPruneInterval: TimeInterval = 86400
@@ -414,10 +474,59 @@ public final class HistoryStore {
     }
     deinit { sqlite3_close(db) }
     private func open(now: Date) throws {
-        guard sqlite3_open_v2(directory.appendingPathComponent("history.sqlite").path, &db,
-                             SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
-            throw HistoryError(detail: "Couldn't open Headroom history.")
+        do { try openDatabase(now: now) } catch {
+            if Self.isDamage(error) { leaveFilesAsTheyAre() }
+            throw error
         }
+    }
+    /// Closing the last connection would otherwise fold in or delete the
+    /// -wal, which may be the readable part of a damaged database.
+    func leaveFilesAsTheyAre() {
+        if let db { _ = headroom_sqlite3_no_checkpoint_on_close(db) }
+    }
+    /// SQLite says the file's contents are wrong: SQLITE_CORRUPT or
+    /// SQLITE_NOTADB, which waiting can't fix. Busy, full, permission and I/O
+    /// errors aren't damage.
+    public static func isDamage(_ error: Error) -> Bool {
+        guard let code = (error as? HistoryError)?.code else { return false }
+        return [SQLITE_CORRUPT, SQLITE_NOTADB].contains(code & 0xff)
+    }
+    static func databaseFile(in directory: URL) -> AgentFileID? {
+        var info = stat()
+        return stat(directory.appendingPathComponent(databaseName).path, &info) == 0 ? AgentFileID(info) : nil
+    }
+    /// Moves a damaged database, with its -wal and -shm, into a new folder
+    /// under `Damaged`; the names stay the same, so recovery tools can still
+    /// pair them. Nothing is deleted or replaced. The sidecars go first: a
+    /// -wal left behind could pair with the next database. If a move fails,
+    /// the files already moved go back.
+    static func setAsideDatabase(in directory: URL, at date: Date) throws -> URL {
+        let fm = FileManager.default
+        let folder = directory.appendingPathComponent("Damaged", isDirectory: true)
+            .appendingPathComponent("\(Int(date.timeIntervalSince1970))-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        var moved: [String] = []
+        do {
+            for name in databaseSidecars + [databaseName] where fm.fileExists(atPath: directory.appendingPathComponent(name).path) {
+                try fm.moveItem(at: directory.appendingPathComponent(name), to: folder.appendingPathComponent(name))
+                moved.append(name)
+            }
+        } catch {
+            for name in moved.reversed() {
+                try? fm.moveItem(at: folder.appendingPathComponent(name), to: directory.appendingPathComponent(name))
+            }
+            // Only when empty: rmdir refuses a folder that still holds a file.
+            rmdir(folder.path)
+            throw error
+        }
+        return folder
+    }
+    private func openDatabase(now: Date) throws {
+        guard sqlite3_open_v2(directory.appendingPathComponent(Self.databaseName).path, &db,
+                             SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
+            throw HistoryError(detail: "Couldn't open Headroom history.", code: sqlite3_errcode(db))
+        }
+        openedFile = Self.databaseFile(in: directory)
         sqlite3_busy_timeout(db, 1000)
         try execute("PRAGMA journal_mode=WAL")
         try execute("PRAGMA synchronous=NORMAL")
@@ -503,7 +612,8 @@ public final class HistoryStore {
         }
         return stmt
     }
-    private func error() -> HistoryError { HistoryError(detail: db.map { String(cString: sqlite3_errmsg($0)) } ?? "History is unavailable.") }
+    private func error() -> HistoryError { HistoryError(detail: db.map { String(cString: sqlite3_errmsg($0)) } ?? "History is unavailable.",
+                                                         code: db.map { sqlite3_errcode($0) } ?? SQLITE_OK) }
     private func execute(_ sql: String, _ values: [SQLValue] = []) throws {
         let stmt = try statement(sql, values); defer { sqlite3_finalize(stmt) }
         var status = sqlite3_step(stmt)
@@ -519,9 +629,7 @@ public final class HistoryStore {
         guard memory.valid else { return try summary(now: date) }
         // When the disk is nearly full, history itself must not make it worse.
         if Self.diskTooFull(disk) { return try summary(now: date) }
-        let previous = try statement("SELECT pressure FROM samples ORDER BY ts DESC LIMIT 1")
-        let oldPressure = sqlite3_step(previous) == SQLITE_ROW ? Pressure.fromKernel(Int(sqlite3_column_int(previous, 0))) : .unknown
-        sqlite3_finalize(previous)
+        let oldPressure = try lastPressure()
         let json = String(decoding: try encoder.encode(apps), as: UTF8.self)
         // Rows newer than the cache's range are fetched later; an insert inside it is rare.
         if let cache = sampleCache, date.timeIntervalSince1970 <= cache.hi { sampleCache = nil }
@@ -532,10 +640,9 @@ public final class HistoryStore {
                      disk?.valid == true ? .number(Double(disk!.purgeable)) : .null,
                      disk?.valid == true ? .number(Double(disk!.total)) : .null])
         if oldPressure != .unknown && oldPressure != memory.pressure {
-            try execute("INSERT INTO events(ts, kind, app, detail) VALUES (?, ?, ?, ?)",
-                        [.number(date.timeIntervalSince1970), .text("pressure-change"), .text("System"),
-                         .text("\(oldPressure.title) → \(memory.pressure.title)")])
+            try insertPressureChange(from: oldPressure, to: memory.pressure, at: date)
         }
+        notedPressure = memory.pressure
         let cutoff = date.addingTimeInterval(-Self.retention).timeIntervalSince1970
         try execute("DELETE FROM samples WHERE ts < ?", [.number(cutoff)])
         sampleCache?.rows.removeAll { $0.ts < cutoff }
@@ -544,6 +651,27 @@ public final class HistoryStore {
         let summary = try self.summary(now: date)
         if logDue(at: date) { try writeLog(summary: summary, now: date) }
         return summary
+    }
+    private func lastPressure() throws -> Pressure {
+        if let notedPressure { return notedPressure }
+        let previous = try statement("SELECT pressure FROM samples ORDER BY ts DESC LIMIT 1")
+        defer { sqlite3_finalize(previous) }
+        return sqlite3_step(previous) == SQLITE_ROW ? Pressure.fromKernel(Int(sqlite3_column_int(previous, 0))) : .unknown
+    }
+    private func insertPressureChange(from old: Pressure, to new: Pressure, at date: Date) throws {
+        try execute("INSERT INTO events(ts, kind, app, detail) VALUES (?, ?, ?, ?)",
+                    [.number(date.timeIntervalSince1970), .text("pressure-change"), .text("System"),
+                     .text("\(old.title) → \(new.title)")])
+    }
+    /// Saves a pressure change between samples as an event only, so a spike
+    /// too short for a sample still leaves a trace. Does nothing when the
+    /// pressure is the one last written, or when nothing was written yet.
+    public func notePressure(_ pressure: Pressure, disk: DiskSpace? = nil, at date: Date = Date()) throws {
+        guard pressure != .unknown, !Self.diskTooFull(disk) else { return }
+        let old = try lastPressure()
+        guard old != pressure else { return }
+        if old != .unknown { try insertPressureChange(from: old, to: pressure, at: date) }
+        notedPressure = pressure
     }
     /// Events are user actions (quit requests and outcomes); the report shows them right away.
     public func event(kind: String, app: String, detail: String, at date: Date = Date()) throws {
@@ -702,7 +830,9 @@ public final class HistoryStore {
         return scan
     }
 
-    /// Replaces the consumer table, keeping the previous scan's sizes for growth deltas.
+    /// Replaces the consumer table, keeping the previous scan's sizes for
+    /// growth deltas. A partial size isn't kept: next to a complete one it
+    /// would read as growth.
     public func saveConsumers(_ items: [DiskConsumer], localSnapshots: Int, at date: Date = Date()) throws {
         let previous = Dictionary(try loadConsumers().items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         // Reload after the swap (or a failed one); the next record() also rewrites the report.
@@ -711,7 +841,7 @@ public final class HistoryStore {
         do {
             try execute("DELETE FROM consumer_sizes")
             for item in items {
-                let prev = previous[item.path]
+                let prev = previous[item.path].flatMap { $0.partial ? nil : $0 }
                 try execute("INSERT INTO consumer_sizes VALUES (?, ?, ?, ?, ?, ?, ?)",
                             [.text(item.path), .text(item.name), .number(Double(item.bytes)),
                              prev.map { .number(Double($0.bytes)) } ?? .null,
@@ -933,7 +1063,7 @@ public final class HistoryStore {
     public func writeLog(summary: TrendSummary, now: Date = Date()) throws {
         let dateFormatter = ISO8601DateFormatter()
         var lines = ["# Headroom observations", "", "Updated \(dateFormatter.string(from: now)). Times are UTC unless noted.", "",
-                     "Local history, retained for 30 days. Samples are normally one minute apart; pressure changes may add a sample. App readings include helpers and can overlap in shared memory.", "",
+                     "Local history, retained for 30 days. Samples are normally one minute apart; pressure changes may add a sample. App readings include the helpers Headroom can link to an app and can overlap in shared memory.", "",
                      "## Last 24 hours", "",
                      "- \(summary.sampleCount) samples; \(Int(summary.observedMinutes.rounded())) minutes actually observed.",
                      "- Elevated or critical pressure for \(Int(summary.pressuredMinutes.rounded())) observed minutes.",
@@ -995,24 +1125,75 @@ public final class HistoryStore {
     }
     private func escape(_ value: String) -> String { value.replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ") }
 
-    /// Keeps the old database and report intact; starts a new history without deleting data.
+    /// Keeps a consistent snapshot (including committed WAL rows) and the old report,
+    /// then clears the active tables without replacing the database under other readers.
     public func archive(at date: Date = Date()) throws -> URL {
-        let archive = directory.appendingPathComponent("Archives", isDirectory: true)
-            .appendingPathComponent("\(Int(date.timeIntervalSince1970))-\(UUID().uuidString.prefix(6))", isDirectory: true)
-        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
-        sqlite3_close(db); db = nil
-        sampleCache = nil; consumerCache = nil; dataVersion = nil
-        do {
-            for name in ["history.sqlite", "log.md"] {
-                let source = directory.appendingPathComponent(name)
-                if FileManager.default.fileExists(atPath: source.path) {
-                    try FileManager.default.moveItem(at: source, to: archive.appendingPathComponent(name))
-                }
+        let fm = FileManager.default
+        let name = "\(Int(date.timeIntervalSince1970))-\(UUID().uuidString.prefix(6))"
+        let archives = directory.appendingPathComponent("Archives", isDirectory: true)
+        let archive = archives.appendingPathComponent(name, isDirectory: true)
+        let staging = archives.appendingPathComponent(".staging-\(name)", isDirectory: true)
+        guard let db else { throw error() }
+        do { try execute("BEGIN IMMEDIATE") } catch {
+            let status = sqlite3_errcode(db) & 0xff
+            if status == SQLITE_BUSY || status == SQLITE_LOCKED {
+                throw HistoryError(detail: "History is in use. Let the other operation finish, then try archiving again.")
             }
-        } catch { try open(now: date); throw error }
-        try open(now: date)
-        try writeLog(summary: TrendSummary(), now: date)
+            throw error
+        }
+        defer { try? fm.removeItem(at: staging) }
+
+        do {
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            try snapshotHistory(to: staging.appendingPathComponent(Self.databaseName))
+            if fm.fileExists(atPath: logURL.path) {
+                try fm.copyItem(at: logURL, to: staging.appendingPathComponent("log.md"))
+            }
+            for table in ["samples", "events", "consumer_sizes", "consumer_meta", "agent_sessions", "agent_scan_meta", "agent_usage"] {
+                try execute("DELETE FROM \(table)")
+            }
+            // Publish the complete snapshot before committing the reset. An interruption
+            // may leave an extra archive, but never an empty live DB without a backup.
+            try fm.moveItem(at: staging, to: archive)
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+        sampleCache = nil; consumerCache = nil; dataVersion = nil
+        lastLogAt = nil
+        do { try writeLog(summary: TrendSummary(), now: date) } catch {
+            throw HistoryError(detail: "History was archived, but the new report couldn't be written: \(error.localizedDescription)")
+        }
         return archive
+    }
+
+    /// The live writer holds BEGIN IMMEDIATE; a separate reader sees the latest
+    /// committed state and can back it up without changing the live WAL.
+    private func snapshotHistory(to url: URL) throws {
+        var source: OpaquePointer?
+        var destination: OpaquePointer?
+        defer { sqlite3_close(source); sqlite3_close(destination) }
+        func failure(_ db: OpaquePointer?) -> HistoryError {
+            HistoryError(detail: "Couldn't save the history archive: \(String(cString: sqlite3_errmsg(db))).", code: sqlite3_errcode(db))
+        }
+        guard sqlite3_open_v2(directory.appendingPathComponent(Self.databaseName).path, &source, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            throw failure(source)
+        }
+        guard sqlite3_open_v2(url.path, &destination, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
+            throw failure(destination)
+        }
+        guard let backup = sqlite3_backup_init(destination, "main", source, "main") else { throw failure(destination) }
+        let step = sqlite3_backup_step(backup, -1)
+        let finish = sqlite3_backup_finish(backup)
+        guard step == SQLITE_DONE, finish == SQLITE_OK else { throw failure(destination) }
+        // The copy inherits the WAL header. Make it a standalone, read-only-openable file.
+        var journal: OpaquePointer?
+        let prepared = sqlite3_prepare_v2(destination, "PRAGMA journal_mode=DELETE", -1, &journal, nil)
+        defer { sqlite3_finalize(journal) }
+        guard prepared == SQLITE_OK, sqlite3_step(journal) == SQLITE_ROW,
+              let mode = sqlite3_column_text(journal, 0), String(cString: mode) == "delete",
+              sqlite3_step(journal) == SQLITE_DONE else { throw failure(destination) }
     }
 
     // MARK: Summary window cache

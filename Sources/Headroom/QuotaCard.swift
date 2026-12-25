@@ -2,43 +2,39 @@ import AppKit
 import SwiftUI
 import HeadroomCore
 
-/// LIMITS card: subscription quota windows per provider account. Collapsed,
-/// each account shows only its most constrained window; the chevron expands
-/// to every window. Hidden when no provider has reported a reading, and
-/// while Limits is off (it's turned on in Settings, not from the panel).
 struct QuotaCard: View {
     @ObservedObject var monitor: MemoryMonitor
-    @ObservedObject private var preferences = AppPreferences.shared
-    var isNotch = false
+    let expandAll: Bool
+    let pin: () -> Void
 
     var body: some View {
-        if monitor.quotas.isEmpty || !preferences.limitsEnabled {
-            EmptyView()
-        } else {
-            // Re-evaluates staleness and passed resets without waiting for a poll.
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-                VStack(alignment: .leading, spacing: 11) {
-                    Text("LIMITS").font(.system(size: 10, weight: .semibold)).tracking(1.1).foregroundStyle(.secondary)
-                    ForEach(monitor.quotas) { reading in
-                        QuotaAccountBlock(reading: reading, now: context.date)
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("Limits", systemImage: "gauge").fontWeight(.semibold)
+                    Spacer()
+                    Text("Used").foregroundStyle(.secondary)
+                    if monitor.refreshingLimits { ProgressView().controlSize(.small) }
+                    else {
+                        Button { pin(); monitor.refreshLimits() } label: { Image(systemName: "arrow.clockwise") }
+                            .accessibilityLabel("Refresh limits")
+                    }
+                }.buttonStyle(.plain)
+                if monitor.quotas.isEmpty {
+                    Text(monitor.refreshingLimits ? "Checking limits…" : "No readings yet · Check sign-ins")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(monitor.quotas) { reading in
+                    QuotaAccountBlock(reading: reading, now: context.date, pin: pin, expanded: expandAll)
+                    if let estimate = monitor.pace.estimate(for: reading, now: context.date) {
+                        Text("\(estimate.label) · At this pace, about \(estimate.minutes) min left before reaching the limit.")
+                            .font(.caption).foregroundStyle(Color(nsColor: Palette.attention))
                     }
                 }
-            }.padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(isNotch ? 0.055 : 0.035)))
-                .padding(.horizontal, 16).padding(.top, 8)
+            }.font(.system(size: 12))
         }
     }
 }
-
-extension EnvironmentValues {
-    /// Screenshot export renders an expanded Limits variant through this.
-    var quotaExpandedByDefault: Bool {
-        get { self[QuotaExpandedKey.self] }
-        set { self[QuotaExpandedKey.self] = newValue }
-    }
-}
-private struct QuotaExpandedKey: EnvironmentKey { static let defaultValue = false }
 
 /// View-layer quota formatting; staleness and reset logic live in HeadroomCore.
 enum QuotaDisplay {
@@ -63,15 +59,7 @@ enum QuotaDisplay {
             ? date.formatted(date: .omitted, time: .shortened)
             : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
-    static func fullReset(_ date: Date, now: Date) -> String {
-        let stamp = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
-        guard date > now else { return stamp }
-        let until = DateComponentsFormatter()
-        until.unitsStyle = .abbreviated; until.allowedUnits = [.day, .hour, .minute]; until.maximumUnitCount = 2
-        return stamp + (until.string(from: date.timeIntervalSince(now)).map { " (in \($0))" } ?? "")
-    }
-    /// Compact header badge: "as of 2:14 PM", or "as of Nov 23" when it isn't
-    /// today. The full timestamp lives in the hover detail.
+    /// Compact header badge: "as of 2:14 PM", or "as of Nov 23" for older readings.
     static func asOf(_ date: Date) -> String {
         "as of " + (Calendar.current.isDateInToday(date)
                     ? date.formatted(date: .omitted, time: .shortened)
@@ -90,96 +78,80 @@ enum QuotaDisplay {
 private struct QuotaAccountBlock: View {
     let reading: QuotaReading
     let now: Date
-    @Environment(\.quotaExpandedByDefault) private var expandedByDefault
-    @State private var toggled = false
-
-    private var expanded: Bool { expandedByDefault != toggled }
-    private var color: Color { Color(nsColor: reading.provider.color) }
+    let pin: () -> Void
+    @State var expanded: Bool
+    @ObservedObject private var preferences = AppPreferences.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Plan usage isn't tied to a session or chart bar, so it never takes the
+    /// provider's colour: the meter is neutral until it needs attention.
+    private var color: Color { Color(nsColor: Palette.neutralMeter) }
     private var name: String { QuotaDisplay.accountName(reading) }
     private var stale: Bool { QuotaDisplay.isStale(reading, now: now) }
-    private var visibleWindows: [QuotaWindow] {
-        if expanded { return reading.windows }
-        // Every reset passed: fall back to the first window.
-        return (reading.mostConstrained(now: now) ?? reading.windows.first).map { [$0] } ?? []
+    private var summary: [QuotaWindow] {
+        reading.monitorWindows(pinned: preferences.pinnedLimits[reading.id] ?? [], now: now)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            header
-            ForEach(Array(visibleWindows.enumerated()), id: \.offset) { _, window in
-                QuotaWindowRow(window: window, reading: reading, now: now, stale: stale, color: color)
-            }
-            if reading.windows.isEmpty {
-                Text(reading.error ?? "No usage windows reported")
-                    .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
-            }
-            if expanded, let balance = reading.balance {
-                Text(balance).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
-                    .help(reading.provider == .codex ? "Credit balance on the ChatGPT plan" : "Extra-usage spend on the plan")
+            Button {
+                pin()
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { expanded.toggle() }
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if summary.isEmpty {
+                        HStack {
+                            Text(name).lineLimit(1)
+                            Spacer()
+                            Text(reading.error == nil ? "Awaiting usage" : "Unavailable").foregroundStyle(.secondary)
+                            DisclosureChevron(expanded: expanded)
+                        }
+                    }
+                    ForEach(Array(summary.enumerated()), id: \.offset) { index, window in
+                        HStack(spacing: 6) {
+                            if index == 0 { Text(name).lineLimit(1).truncationMode(.middle) }
+                            Spacer(minLength: 0)
+                            Text(window.label).foregroundStyle(.secondary).lineLimit(2)
+                            if window.hasReset(now: now) {
+                                Text("Reset · updating").frame(width: 122, alignment: .trailing)
+                            } else {
+                                ProgressView(value: window.usedFraction).tint(Color.primary.opacity(stale ? 0.48 : 0.82))
+                                    .frame(width: 78).accessibilityHidden(true)
+                                Text("\(QuotaDisplay.percent(window.usedFraction))%")
+                                    .monospacedDigit().frame(width: 38, alignment: .trailing)
+                            }
+                            DisclosureChevron(expanded: expanded).opacity(index == 0 ? 1 : 0)
+                        }.frame(minHeight: 20)
+                    }
+                    if stale && !reading.windows.isEmpty {
+                        Text(QuotaDisplay.updated(reading.fetchedAt)).font(.caption).foregroundStyle(Color(nsColor: Palette.attention))
+                    }
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityHint(expanded ? "Collapse limits" : "Show all limits")
+            if expanded {
+                VStack(alignment: .leading, spacing: 5) {
+                    if let plan = reading.plan { Text(plan).font(.caption.weight(.medium)) }
+                    ForEach(Array(summary.enumerated()), id: \.offset) { _, window in
+                        if let reset = window.resetsAt, !window.hasReset(now: now) {
+                            Text("\(window.label) resets \(QuotaDisplay.shortReset(reset, now: now))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text(QuotaDisplay.longLabel(window.label)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(Array(reading.windows.filter { !summary.contains($0) }.enumerated()), id: \.offset) { _, window in
+                        QuotaWindowRow(window: window, reading: reading, now: now, stale: stale, color: color)
+                    }
+                    if let error = reading.error { Text(error).font(.caption).foregroundStyle(.secondary) }
+                    else if reading.windows.isEmpty { Text("No usage windows reported").font(.caption) }
+                    if let balance = reading.balance { Text(balance).font(.caption).foregroundStyle(.secondary) }
+                }.padding(.vertical, 4).transition(.opacity)
             }
         }
-    }
-
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(reading.provider.title.uppercased())
-                .font(.system(size: 9, weight: .semibold)).tracking(0.8).foregroundStyle(.secondary)
-            if let account = reading.account {
-                separator
-                Text(account).font(.system(size: 10, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                    .layoutPriority(1)
-            }
-            if let plan = reading.plan {
-                separator
-                Text(plan).font(.system(size: 9, weight: .medium)).foregroundStyle(color).lineLimit(1)
-            }
-            Spacer(minLength: 6)
-            if stale { staleBadge }
-            if reading.windows.count > 1 { disclosure }
-        }
-    }
-
-    private var separator: some View {
-        Text("·").font(.system(size: 9)).foregroundStyle(.tertiary)
-    }
-
-    private var staleBadge: some View {
-        HStack(spacing: 3) {
-            if reading.error != nil {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9))
-                    .foregroundStyle(Color(nsColor: .systemOrange))
-            }
-            Text(QuotaDisplay.asOf(reading.fetchedAt)).font(.system(size: 9)).foregroundStyle(.secondary).monospacedDigit()
-        }
-        .fixedSize()
-        .hoverDetail(reading.error == nil ? "Reading is out of date" : "Couldn't refresh \(name)",
-                     [reading.error, "Showing the last reading, from \(reading.fetchedAt.formatted(date: .abbreviated, time: .shortened)).",
-                      "Headroom checks every \(Int(QuotaPolicy.interval / 60)) minutes."].compactMap { $0 })
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(name) limits are out of date. \(QuotaDisplay.updated(reading.fetchedAt))")
-        .accessibilityHint(reading.error ?? "")
-    }
-
-    private var disclosure: some View {
-        Button { withAnimation(.easeInOut(duration: 0.15)) { toggled.toggle() } } label: {
-            HStack(spacing: 3) {
-                if !expanded { Text("+\(reading.windows.count - 1)").font(.system(size: 9)).monospacedDigit() }
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
-                    .rotationEffect(.degrees(expanded ? 180 : 0))
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 5).frame(height: 16)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(expanded ? "Show fewer limits for \(name)" : "Show all limits for \(name)")
     }
 }
 
 /// One window: label · MeterBar (fill = used, attention zone at 90%) ·
-/// "61% used · resets 3:30 PM". Remaining share lives in the hover detail
-/// and the VoiceOver value.
+/// "61% used · resets 3:30 PM". Remaining share lives in the VoiceOver value.
 struct QuotaWindowRow: View {
     let window: QuotaWindow
     let reading: QuotaReading
@@ -199,32 +171,19 @@ struct QuotaWindowRow: View {
         return "\(used)% used, \(100 - used)% left" + (window.resetsAt.map { ", resets " + QuotaDisplay.shortReset($0, now: now) } ?? "")
             + (stale ? ", out of date" : "")
     }
-    var detailLines: [String] {
-        var lines: [String] = []
-        if passed {
-            lines.append("Window reset \(window.resetsAt.map { QuotaDisplay.fullReset($0, now: now) } ?? ""); waiting for the next reading.")
-        } else {
-            lines.append("\(used)% used · \(100 - used)% left")
-            if let resetsAt = window.resetsAt { lines.append("Resets " + QuotaDisplay.fullReset(resetsAt, now: now)) }
-        }
-        if let detail = window.detail { lines.append(detail) }
-        lines.append(QuotaDisplay.updated(reading.fetchedAt))
-        if let error = reading.error { lines.append("⚠︎ " + error) }
-        return lines
-    }
-
     var body: some View {
         HStack(spacing: 8) {
-            Text(window.label).font(.system(size: 9)).foregroundStyle(.secondary)
-                .frame(width: 44, alignment: .leading).lineLimit(1).accessibilityHidden(true)
+            Text(window.label).font(.system(size: 11)).foregroundStyle(.secondary)
+                .frame(width: 82, alignment: .leading).fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
             MeterBar(fraction: passed ? 0 : window.usedFraction,
-                     color: window.usedFraction >= 0.98 && !passed ? Color(nsColor: .systemRed) : color,
+                     color: passed ? color : window.usedFraction >= 0.98 ? Color(nsColor: Palette.critical)
+                         : window.usedFraction >= 0.9 ? Color(nsColor: Palette.attention) : color,
                      attention: 0.9,
                      accessibilityLabel: "\(QuotaDisplay.accountName(reading)), \(QuotaDisplay.longLabel(window.label))",
                      accessibilityValue: spokenValue)
                 .opacity(stale ? 0.4 : 1)
             Text(summary)
-                .font(.system(size: 9.5)).foregroundStyle(passed || stale ? .tertiary : .secondary).monospacedDigit()
+                .font(.system(size: 10.5)).foregroundStyle(.secondary).monospacedDigit()
                 .lineLimit(1).fixedSize()
                 .frame(minWidth: 146, alignment: .trailing)
                 .accessibilityHidden(true)
@@ -233,6 +192,6 @@ struct QuotaWindowRow: View {
         .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(hover ? 0.06 : 0))
             .padding(.horizontal, -5))
         .contentShape(Rectangle())
-        .hoverDetail("\(QuotaDisplay.accountName(reading)) · \(QuotaDisplay.longLabel(window.label))", detailLines, hovering: $hover)
+        .trackHover($hover)
     }
 }

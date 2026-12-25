@@ -68,7 +68,7 @@ struct NotchView: View {
                 }.buttonStyle(.plain).help("Headroom: \(monitor.memory.pressure.title) memory pressure, \(MemoryFormat.string(monitor.disk.free)) disk free")
                     .accessibilityLabel("Open memory pressure panel")
             }.foregroundStyle(.white).frame(height: topHeight)
-            if expanded { PanelView(monitor: monitor, close: close, isNotch: true) }
+            if expanded { PanelView(monitor: monitor, close: close, isNotch: true, pin: open) }
         }
         .background(Color.black).clipShape(NotchShape())
         .preferredColorScheme(.dark)

@@ -45,6 +45,17 @@ public enum QuotaPolicy {
     public static let interval: TimeInterval = 15 * 60
     /// A reading older than this is labeled with its last successful fetch time.
     public static let staleAfter: TimeInterval = 2 * interval
+    /// Opening the panel asks for fresh limits, but hovering over the notch
+    /// opens it too: these polls are never closer together than this. The
+    /// card's refresh button isn't held to it.
+    public static let minimumOpenInterval: TimeInterval = 60
+    /// The last-poll time to carry on with once the panel opens: "never", so
+    /// the next sample polls, unless a poll started less than
+    /// `minimumOpenInterval` ago. A clock that moved backwards counts as due.
+    public static func lastPollAfterOpening(_ lastPollAt: Date, now: Date) -> Date {
+        let elapsed = now.timeIntervalSince(lastPollAt)
+        return elapsed >= 0 && elapsed < minimumOpenInterval ? lastPollAt : .distantPast
+    }
     /// Whether to start a poll. With Limits off nothing quota-related runs:
     /// no credential checks (Settings doesn't look for sign-ins either), no
     /// CLI, no network, and nothing from earlier polls is kept (see
@@ -202,11 +213,56 @@ public enum QuotaSources {
         await forgetting.wait()
     }
 
-    /// "Use Claude Code's Keychain sign-in" was turned off: the Claude Code
+    /// The user pressed Connect for Claude Code's Keychain sign-in; see
+    /// `ClaudeQuotaSource.connectKeychain`. Runs off the main thread: macOS
+    /// may hold the read while its sheet is up.
+    public static func connectClaudeKeychain(home: URL = FileManager.default.homeDirectoryForCurrentUser)
+        -> ClaudeQuotaSource.KeychainConnection {
+        guard let claude = shared.lazy.compactMap({ $0 as? ClaudeQuotaSource }).first else {
+            return .failed("Claude usage isn't available in this build.")
+        }
+        return claude.connectKeychain(home: home)
+    }
+
+    /// Claude Code was disconnected in Settings: the Claude Code
     /// source drops a Keychain token and the reading fetched with it now.
-    /// File sign-ins and other sources are untouched.
-    public static func forgetKeychainSignIn() {
-        for case let claude as ClaudeQuotaSource in shared { claude.forgetKeychainSignIn() }
+    /// File sign-ins and other sources are untouched. Returns true when the
+    /// Claude Code reading being shown may have been fetched with the
+    /// Keychain token, so the caller takes it off the card and out of the
+    /// cache too (`claudeCodeReadingID`).
+    @discardableResult
+    public static func forgetKeychainSignIn() -> Bool {
+        forgetKeychainSignIn(in: shared) { keychainForgets.increment() }
+    }
+
+    /// The count moves only after every source has forgotten. A poll reads
+    /// it before fetching: if it reads the old value, its landing sees the
+    /// change and drops the reading; if it reads the new one, the sources
+    /// have nothing from the Keychain left to hand it. Counting first would
+    /// leave a gap in which a fetch still gets the Keychain reading replayed
+    /// and nothing filters it out.
+    static func forgetKeychainSignIn(in sources: [any QuotaSource], thenCount count: () -> Void) -> Bool {
+        var mayBeShown = false
+        for case let claude as ClaudeQuotaSource in sources where claude.forgetKeychainSignIn() { mayBeShown = true }
+        count()
+        return mayBeShown
+    }
+
+    /// The id of the reading from Claude Code's own sign-in (named Ante
+    /// accounts carry their account name).
+    public static let claudeCodeReadingID = AgentKind.claude.rawValue
+
+    private static let keychainForgets = Counter()
+    /// How many times Keychain use has been turned off. A poll compares the
+    /// value from before its fetch with the one at landing: if it moved, the
+    /// Claude Code reading it carries may be a Keychain one and is dropped.
+    public static var keychainForgetCount: Int { keychainForgets.value }
+
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+        func increment() { lock.lock(); count += 1; lock.unlock() }
     }
 
     /// Replaces the Claude Code reading's stale error while a retry runs.
@@ -285,6 +341,13 @@ public extension QuotaReading {
     func mostConstrained(now: Date = Date()) -> QuotaWindow? {
         windows.filter { !$0.hasReset(now: now) }.max { $0.usedFraction < $1.usedFraction }
     }
+    /// Keep provider order. If the plan no longer reports any pinned window,
+    /// return to automatic selection without discarding the preference.
+    func monitorWindows(pinned: [String], now: Date) -> [QuotaWindow] {
+        let selected = windows.filter { pinned.contains($0.label) }
+        if !selected.isEmpty { return selected }
+        return mostConstrained(now: now).map { [$0] } ?? []
+    }
     /// Something worth showing besides an error line.
     internal var hasUsage: Bool { !windows.isEmpty || balance != nil }
 }
@@ -303,6 +366,19 @@ public enum QuotaMerge {
             kept.error = error
             return kept
         }
+    }
+}
+
+public extension QuotaMerge {
+    /// The readings whose source still has a sign-in. A sign-in can go while
+    /// a poll runs (Keychain use turned off, a file removed); its reading
+    /// must not reach the card or the cache when the poll lands.
+    static func keep(_ readings: [QuotaReading], stillOfferedBy sources: [any QuotaSource]) -> [QuotaReading] {
+        let offered = Set(sources.map { source -> String in
+            if let ante = source as? AnteClaudeQuotaSource { return "\(ante.provider.rawValue)/\(ante.account)" }
+            return source.provider.rawValue
+        })
+        return readings.filter { offered.contains($0.id) }
     }
 }
 
@@ -325,8 +401,18 @@ public enum QuotaCache {
         try? data.write(to: url, options: .atomic)
     }
 
-    /// Deletes the cache file (Limits was turned off). A missing file is fine.
+    /// Takes the readings with these ids out of the cache file, deleting it
+    /// when none is left. A missing or unreadable file is fine.
+    public static func drop(_ ids: Set<String>, at url: URL) {
+        let cached = load(url)
+        let kept = cached.filter { !ids.contains($0.id) }
+        guard kept.count != cached.count else { return }
+        guard !kept.isEmpty, let data = try? JSONEncoder().encode(kept) else { return remove(url) }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// Deletes the cache file (Limits was turned off). A directory at this path is kept.
     public static func remove(_ url: URL) {
-        try? FileManager.default.removeItem(at: url)
+        _ = unlink(url.path)
     }
 }

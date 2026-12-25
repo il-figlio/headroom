@@ -6,11 +6,11 @@
 
 **How much room does your Mac have left?** Headroom is a small native macOS
 utility that shows memory pressure and free disk space where you already
-look: in the notch on MacBooks, or in the menu bar on other Macs. Open it to
-see which apps use the most memory and quit them safely, follow 24-hour
-trends, and optionally keep an eye on your coding-plan limits and running
-coding agents. It reads what macOS already measures, keeps its history on
-your Mac, and never deletes anything.
+look: in the notch, in the menu bar, or from the Dock. Click a card to
+expand it in place. Click again to collapse it. Apps stays visible below
+the cards so you can search and quit apps while comparing readings.
+The chart and gear buttons open Trends and Settings above the cards.
+History stays on your Mac.
 
 <p align="center">
   <img src="docs/scene-laptop.png" alt="Headroom's panel opening from the notch on a laptop, with memory, disk, plan limits, and apps with Quit buttons, shown with demo data" width="47.5%">
@@ -29,7 +29,9 @@ your Mac, and never deletes anything.
   brew install --cask il-figlio/tap/headroom
   ```
 
-  Use the full name. Plain `headroom` is a different app's cask.
+  Use the full name. Homebrew’s official `headroom` cask installs a different
+  app at the same `/Applications/Headroom.app` path. The two cannot be
+  installed there side by side.
 
 Releases are signed with a Developer ID and notarized by Apple.
 
@@ -45,28 +47,37 @@ Releases are signed with a Developer ID and notarized by Apple.
 - **Disk:** free, purgeable, and total space and, once Headroom has several
   hours of history, the rate it's filling and an estimate of days until
   full.
-- **Apps:** each app's memory, including its helper processes, with
-  **Quit** (apps can ask you to save) and a confirmed **Force Quit**.
+- **Apps:** each app's memory, including the helper processes Headroom can
+  link to it, with **Quit** (apps can ask you to save) and a confirmed
+  **Force Quit**. macOS runs some helpers, such as Safari's web pages and
+  virtual machines, outside their app; those are totaled with menu bar apps and
+  background processes under **System and other**.
   Nothing is ever quit automatically.
 - **Limits:** Codex and Claude plan usage only, read through the providers'
-  unofficial usage endpoints with sign-ins already on your Mac. Off until
-  you turn it on. Separate rows for named Claude accounts (such as Personal
-  and Work) need the [Ante](https://ante.run) CLI.
+  unofficial usage endpoints with sign-in files already on your Mac. It
+  reads Claude Code's Keychain sign-in only after you press **Connect**, so
+  background checks never show a password prompt. Off
+  until you turn it on. Separate rows for named Claude accounts (such as Personal
+  and Work) need the [Ante](https://ante.run) CLI. In **Settings → Limits →
+  Show in Monitor**, choose the windows each account reports, such as 5h,
+  Week, or individual models. Automatic shows the highest active percentage.
+  Click Limits for every window and its reset time, when available.
 - **Agents:** running coding-agent sessions, their memory, and today's
   tokens and estimated spend. Off by default.
 - **Trends:** 24-hour memory and disk charts, time spent under pressure,
   recommendations, and a list of the largest folders that is measured only
   when you press its scan button.
 
-Hover over any row, meter, or tile for details. Hide or show cards from the
-panel's **···** menu.
+Hide or show cards from the panel's **···** menu.
 
 <p align="center">
-  <img src="docs/panel-tour.gif" alt="Animated tour of Headroom's panel: the overview, expanded plan limits, coding agents, and hover details, shown with demo data" width="44%">
+  <img src="docs/panel-tour.gif" alt="Animated tour of Headroom's panel: the overview, expanded plan limits, and coding agents, shown with demo data" width="44%">
   <img src="docs/trends-v2.png" alt="Headroom's Trends window with memory and disk history, shown with demo data" width="49%">
 </p>
 
-Screenshots use the app's real views with invented demo data.
+Screenshots use the app's real views with invented demo data. A
+[13-second screen recording](docs/media/headroom-live.mp4) shows the real
+app on a fresh Mac: the welcome window, the menu bar panel, and Trends.
 
 For the details behind each reading, see [How Headroom works](docs/how-it-works.md).
 
@@ -104,8 +115,15 @@ installation in Settings → Updates, and check manually at any time.
 
    ```sh
    rm -rf ~/Library/Application\ Support/org.headroom.app
+   rm -rf ~/Library/Caches/org.headroom.app
+   rm -rf ~/Library/HTTPStorages/org.headroom.app
+   rm -rf ~/Library/Saved\ Application\ State/org.headroom.app.savedState
    defaults delete org.headroom.app
    ```
+
+   Some of these may not exist. The first one also holds your history
+   archives. With Homebrew, `brew uninstall --zap` with the cask's full name
+   moves the same files to the Trash.
 
 If you built Headroom from source with the default signing, the build also
 created a local code-signing keychain at
@@ -133,7 +151,7 @@ described in [SECURITY.md](SECURITY.md). Changes are listed in
 
 Thanks to [CodexBar](https://github.com/steipete/CodexBar) by Peter
 Steinberger, whose documentation of the Codex and Claude usage endpoints
-(including Claude's per-model weekly windows and Keychain change detection)
+(including Claude's per-model weekly windows)
 informed Limits. Headroom re-implements that behavior from the
 documentation and contains no CodexBar code. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

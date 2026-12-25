@@ -6,14 +6,25 @@ reads and sends, see [PRIVACY.md](../PRIVACY.md).
 ## Memory
 
 - **Kernel memory pressure** (`kern.memorystatus_vm_pressure_level`):
-  Normal, Elevated, or Critical, plus dispatch-source events so brief
-  pressure spikes are still recorded. Pressure is the primary health signal.
+  Normal, Elevated, or Critical, plus dispatch-source events. A change that
+  comes too soon after the last snapshot for another one is saved as an
+  event by itself, so brief spikes are still recorded. Pressure is the primary health signal.
   It is never inferred from "RAM used".
 - **Estimated memory used, swap, and compressed memory** from
-  `host_statistics64` and `vm.swapusage`.
+  `host_statistics64` and `vm.swapusage`. Used is anonymous memory that
+  can't simply be purged, plus wired memory and the space the compressor
+  occupies; cached files aren't counted. Earlier builds counted
+  *active* pages instead of anonymous ones, which included some cached files
+  and missed inactive app memory. Saved readings aren't converted, so the
+  memory chart can show a step at the time of the update.
 - **Per-app footprints** from the `proc_pid_rusage` physical footprint,
   grouped by parent chain and bundle path so helper processes count toward
-  their app.
+  their app. macOS starts some helpers itself, outside the app that uses
+  them (WebKit's web page processes and virtual machines, for example), and
+  no public interface says which app they serve. **System and other** totals
+  those along with menu bar apps and your other background processes. It is shown only in the
+  panel, not saved in history, and doesn't cover processes that belong to
+  macOS or other users.
 - **Guarded quit.** Quit sends a normal terminate request, so apps can ask
   you to save. Force Quit asks for confirmation first. Every request
   revalidates the process ID, bundle identity, and launch date, so a
@@ -40,7 +51,8 @@ reads and sends, see [PRIVACY.md](../PRIVACY.md).
   after that) starts it, and the `--scan` flag runs the same scan from a
   terminal. It can be cancelled, and its results are kept, with
   per-location changes since the previous scan, until the next scan
-  replaces them. The scan also runs `/usr/bin/tmutil listlocalsnapshots /`
+  replaces them. A change is shown only when both readings were complete.
+  The scan also runs `/usr/bin/tmutil listlocalsnapshots /`
   to count Time Machine local snapshots.
 - **Folder access prompts.** The first scan can make macOS ask whether
   Headroom may access folders such as Desktop, Documents, and Downloads
@@ -73,22 +85,17 @@ held in memory and deletes `quota-cache.json`.
   credits. An API-key-only sign-in has no plan limits to show.
 - **Claude** uses the first sign-in that has an unexpired token, in this
   order: Claude Code's `~/.claude/.credentials.json`, Ante's original
-  single-file sign-in `~/.ante/auth/credentials/oauth/anthropic.json`, and
-  then, when neither file gives a usable token (missing, in a format
-  Headroom doesn't read, or expired), the `Claude Code-credentials` item in
-  your login Keychain. It asks `api.anthropic.com/api/oauth/usage` for the
+  single-file sign-in `~/.ante/auth/credentials/oauth/anthropic.json`, then
+  Claude Code's `Claude Code-credentials` login-Keychain item once you press
+  **Connect Claude Code…** in Settings → Limits. Connect is the only read
+  macOS may answer with its Allow / Always Allow sheet. Background polls
+  first check the item's access list (attributes only) and read the secret
+  only when this signed Headroom is already allowed; otherwise the row asks
+  you to connect again. It asks `api.anthropic.com/api/oauth/usage` for the
   5-hour window, the weekly window, and model-specific weekly windows (for
   example Sonnet or Opus) when Anthropic reports them.
-- **Keychain without prompts.** Headroom checks that the Keychain item
-  exists without reading it, and reads the token only to make the usage
-  request. The read never shows a Keychain prompt: if macOS would need to
-  ask you, it fails quietly and Limits says Claude usage is unavailable.
-  **Use Claude Code's Keychain sign-in** in Settings → Limits (on by
-  default) turns Keychain use off entirely, and turning it off drops a
-  token that came from the Keychain right away.
 - **Sign-in changes.** Headroom notices a changed sign-in from the
-  modification time of the file or Keychain item, without reading the
-  secret to check. It notices on the next poll even when the previous token
+  file's modification time, without reading it to check. It notices on the next poll even when the previous token
   still works, so after you switch accounts Limits shows the new one.
 - **Named Claude accounts from Ante.** Separate rows for accounts such as
   Personal and Work need the Ante CLI installed at `~/.ante/bin/ante`, with
@@ -100,7 +107,10 @@ held in memory and deletes `quota-cache.json`.
 - **Read-only.** Headroom never refreshes, rotates, writes, or copies
   provider tokens. When a sign-in expires, Limits says so and the
   provider's own app or CLI (or Ante) renews it.
-- **Polite polling.** About every 15 minutes and when you open the panel.
+- **Polite polling.** About every 15 minutes and when the panel opens, but
+  an opening (hovering counts) never polls within a minute of the last poll.
+  The refresh button does. If Codex refuses a sign-in, Headroom waits an
+  hour, or until the sign-in file changes, before asking again.
   `Retry-After` and HTTP 429 responses back a source off. Usage requests
   don't follow redirects. A failed refresh keeps the last good reading,
   dimmed and labeled with when it was fetched. A window whose reset time
@@ -112,8 +122,7 @@ held in memory and deletes `quota-cache.json`.
   unexpected response, not as a network error.
 - **Nothing without a sign-in.** If no provider sign-in exists, nothing is
   fetched and the card stays hidden. When the last sign-in goes away while
-  Limits is on (you signed out of the tools, or turned off Keychain use and
-  the Keychain item was the only sign-in), the card is cleared,
+  Limits is on (you signed out of the tools), the card is cleared,
   `quota-cache.json` is deleted, and anything held in memory is forgotten.
 
 ### Supported and not supported
@@ -121,7 +130,7 @@ held in memory and deletes `quota-cache.json`.
 | Tool | Supported | Why |
 | --- | --- | --- |
 | Codex (ChatGPT plan) | Yes | Reuses the Codex CLI's sign-in file |
-| Claude (Claude Code) | Yes | Reuses Claude Code's sign-in file or Keychain item |
+| Claude (Claude Code) | Yes | Reuses Claude Code's sign-in file |
 | Claude, named accounts | Yes, with the Ante CLI | Ante reads its own sign-ins and fetches the usage |
 | Gemini, Cursor, Copilot, Windsurf, and others | No | Their usage would require browser cookies, a new sign-in, or refreshing and writing tokens, none of which Headroom does |
 
@@ -154,7 +163,10 @@ is off, Headroom does no agent scanning at all.
   transcript goes through a generic reader.
 - **Incremental.** Transcripts are append-only, so Headroom resumes each file
   at its last complete line and only reads new data, at most 2 MB per file
-  per scan. A partially written line is read once it is complete. Offsets,
+  and about 16 MB in all per scan. A longer backlog is read over the next
+  scans, and the card says so until it is done. Codex writes running totals:
+  if Headroom starts partway through a transcript, the first total is only a
+  starting point, because the usage before it can't be dated. A partially written line is read once it is complete. Offsets,
   file identities, sessions, and usage are saved together, so a replaced or
   restored transcript isn't counted twice. Sessions are rescanned about every
   45 seconds, or every 15 seconds while the panel is open.
@@ -165,17 +177,21 @@ is off, Headroom does no agent scanning at all.
   relaunch, or after 20,000 newer responses, is counted again. Codex
   totals count cached input and reasoning output once, not a second time
   on top of the input and output that already include them.
-- **Live health.** Transcripts are matched to running processes, which are
-  listed with `/bin/ps` under a time limit: `live`, `stuck` (process alive
+- **Live health.** Transcripts are matched to running processes by program
+  name (not by a file argument that happens to have it) and by project or
+  working folder. Processes are listed with `/bin/ps` under a time limit: `live`, `stuck` (process alive
   but transcript quiet for 10 minutes), `zombie` (file grew with no
   process), or `ended`. If the process list can't be read, the card says
   so, sessions are shown as live or ended from transcript activity alone,
   and memory isn't shown.
 - **Honest cost.** Tokens are priced per model from a versioned table.
-  Models without a known price (Opus 4 and 4.1, for example, which the
-  table doesn't cover) are counted in a separate *unpriced* bucket instead
-  of being folded into a wrong-looking total. Today's unpriced figure is a
-  lower bound.
+  Newer models are matched by their exact name and use the providers' public
+  list prices as of the date in the table. Models without a known price are
+  counted in a separate *unpriced* bucket instead
+  of being folded into a wrong-looking total, and shown wherever a cost is.
+  Among them are Opus 4 and 4.1, and models whose price depends on the
+  length of each prompt (Haiku 5.5, GPT-5.4, 5.5 and 5.6), which transcripts'
+  totals don't tell. Today's unpriced figure is a lower bound.
 - **Retention.** Hourly token totals older than 30 days are deleted. A
   session's stored metadata (its project folder and transcript path
   included) is deleted 30 days after the session's last activity. Both
@@ -219,8 +235,10 @@ is off, Headroom does no agent scanning at all.
   consumers, recommendations, pressure transitions, and quit outcomes) is
   rewritten at most every 15 minutes, and immediately when you open it.
 - Pause or resume recording, archive and restart the baseline, and open or
-  reveal the data from the Trends window. Archiving moves the database and
-  `log.md` into `Archives/<timestamp>-<id>/` and starts a fresh history.
+  reveal the data from the Trends window. Archiving saves a database snapshot
+  and the existing `log.md` in `Archives/<timestamp>-<id>/` before resetting
+  the active history. Another reader can keep using the previous snapshot;
+  if a writer is busy, wait for it to finish and retry.
 
 Recommendations are honest about uncertainty: footprint growth doesn't prove
 a leak, and partial readings are labeled as partial.
@@ -232,9 +250,16 @@ a leak, and partial readings are labeled as partial.
 ├── history.sqlite     # samples, events, disk consumers, agent sessions (WAL)
 ├── log.md             # generated report
 ├── quota-cache.json   # last Limits readings; deleted when Limits is off or no sign-in is left
+├── Damaged/
+│   └── <timestamp>-<id>/   # a damaged history.sqlite, with its -wal and -shm
 └── Archives/
     └── <timestamp>-<id>/   # an archived history.sqlite and log.md
 ```
+
+If SQLite reports that `history.sqlite` is damaged, Headroom moves it and
+its `-wal` and `-shm` files into a folder in `Damaged`, starts a new database, and says
+so in Trends and Settings until you dismiss it. Nothing is deleted. A database
+that is merely busy, unreadable, or on a full disk is left where it is.
 
 Preferences, including update settings, are stored in the
 `org.headroom.app` defaults domain.
@@ -245,7 +270,12 @@ its own files from there: the database, `log.md`, `quota-cache.json`, and
 the `Archives` folder. It does so only if the `log.md` there was written by
 this app, because an unrelated app uses the same folder name. A move that
 was interrupted is finished on the next launch, and the move is skipped
-while another copy of Headroom is running.
+while another copy of Headroom is running. If the new folder already has
+a `quota-cache.json` file (a launch whose move couldn't finish saves one
+when Limits is on), the old copy is deleted. A directory by that name
+pauses the move and both paths are kept so the next launch can retry.
+While the move is blocked, turning Limits off or losing the last sign-in
+also clears the app's old cache file.
 
 If `~/Library/Application Support/Headroom` is a file, or its `log.md` is
 missing or can't be read, Headroom treats the folder as not its own and

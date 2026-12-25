@@ -9,6 +9,10 @@ private let now = Date(timeIntervalSince1970: 1_795_521_600) // 2026-11-24T12:00
 /// 7 + 3 tokens per line.
 private let usageLine = Data((#"{"type":"assistant","timestamp":"2026-11-24T10:00:00Z","model":"m","usage":{"input_tokens":7,"output_tokens":3}}"# + "\n").utf8)
 
+/// The same usage in 16 KB, so files of many megabytes stay quick to parse.
+private let wideLine = Data((#"{"type":"assistant","timestamp":"2026-11-24T10:00:00Z","model":"m","pad":""# + String(repeating: "x", count: 16_000)
+    + #"","usage":{"input_tokens":7,"output_tokens":3}}"# + "\n").utf8)
+
 private func tempDirectory() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-agent-checks-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -202,6 +206,48 @@ private func recentUsageLine() -> Data {
     #expect(second.sessions.first?.lastEventAt == ISO8601DateFormatter().date(from: "2026-11-24T10:00:01Z"))
 }
 
+/// A cutoff persisted by older builds uses the legacy parser's exact Date.
+/// Replaying its last event after an upgrade must not count that event again.
+@Test func agentScanResumeMatchesLegacyFractionalCutoff() throws {
+    let root = try tempDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("legacy-cutoff.jsonl")
+    let previous = "2026-11-24T10:00:00.123456Z"
+    let next = "2026-11-24T10:00:00.124Z"
+    try datedUsageLine(previous).write(to: file)
+    let first = scanner(root).scan(now: now, processes: [])
+    var saved = try #require(first.sessions.first)
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let legacyDate: Date = try #require(formatter.date(from: previous))
+    saved.startedAt = legacyDate
+    saved.lastEventAt = legacyDate
+    let history = root.appendingPathComponent("history")
+    do {
+        let store = try HistoryStore(directory: history, now: now)
+        try store.commitAgentScan(sessions: [saved], offsets: first.offsets, identities: first.identities, usage: first.usage)
+    }
+
+    let replacement = datedUsageLine(previous) + datedUsageLine(next)
+    try replacement.write(to: file, options: .atomic)
+    let store = try HistoryStore(directory: history, now: now)
+    let sessions = try store.loadAgentSessions()
+    let offsets = try store.loadScanOffsets()
+    let identities = try store.loadScanIdentities()
+    let usage = try store.loadAgentUsage(since: now.addingTimeInterval(-86400))
+    #expect(sessions.first?.lastEventAt == saved.lastEventAt)
+    #expect(tokens(usage) == 10)
+
+    let resumed = scanner(root).scan(now: now, previousSessions: sessions, offsets: offsets, identities: identities,
+                                    burn: usage, processes: [])
+    #expect(identities[file.path] != resumed.identities[file.path])
+    #expect(resumed.offsets[file.path] == Int64(replacement.count))
+    #expect(tokens(resumed.usage) == 10)
+    #expect(resumed.sessions.first?.tokens.total == 20)
+    #expect(resumed.sessions.first?.lastEventAt == formatter.date(from: next))
+    try store.commitAgentScan(sessions: resumed.sessions, offsets: resumed.offsets, identities: resumed.identities, usage: resumed.usage)
+    #expect(try tokens(store.loadAgentUsage(since: now.addingTimeInterval(-86400))) == 20)
+}
+
 /// Same recovery for a model-tracking provider: cost and per-model pricing
 /// see only the newer line, and the restart doesn't double the cost.
 @Test func claudeTranscriptRestoredFromCopyKeepsCostOnce() throws {
@@ -307,33 +353,161 @@ private func recentUsageLine() -> Data {
     #expect(tokens(try store.loadAgentUsage(since: .distantPast)) == 10)
 }
 
-@Test func agentScanCapsLargeTailAndResumesItsPartialLine() throws {
+/// A transcript larger than one scan's read is taken in steps from the front:
+/// nothing is skipped, nothing counts twice, and a partial last line waits.
+@Test func agentScanReadsALargeBacklogInStepsWithoutSkipping() throws {
     let root = try tempDirectory(); defer { try? FileManager.default.removeItem(at: root) }
     let file = root.appendingPathComponent("h.jsonl")
-    let count = AgentScanner.maxTailRead / usageLine.count + 50
+    let count = AgentScanner.maxFileRead * 2 / wideLine.count + 5
     var big = Data()
-    for _ in 0..<count { big.append(usageLine) }
-    big.append(usageLine.prefix(48))
+    for _ in 0..<count { big.append(wideLine) }
+    big.append(wideLine.prefix(48))
     try big.write(to: file)
     let scan = scanner(root)
     var chain = Chain()
-    chain.scan(scan)
-    // Only lines starting inside the last 2 MB are read.
-    let window = big.count - AgentScanner.maxTailRead
-    let inWindow = (0..<count).filter { $0 * usageLine.count >= window }.count
-    #expect(chain.burn == Int64(inWindow) * 10)
+    #expect(chain.scan(scan).snapshot.catchingUp)
+    let first = try #require(chain.offsets[file.path])
+    #expect(first > 0 && first <= Int64(AgentScanner.maxFileRead), "one step from the front")
+    #expect(chain.burn == first / Int64(wideLine.count) * 10)
+    #expect(chain.scan(scan).snapshot.catchingUp)
+    #expect(!chain.scan(scan).snapshot.catchingUp)
+    #expect(chain.burn == Int64(count) * 10)
+    #expect(chain.sessionTokens == Int64(count) * 10)
     #expect(chain.offsets[file.path] == Int64(big.count - 48))
-    try append(file, usageLine.dropFirst(48))
-    let before = chain.burn
+    try append(file, wideLine.dropFirst(48))
     chain.scan(scan)
-    #expect(chain.burn - before == 10)
+    #expect(chain.burn == Int64(count + 1) * 10)
+}
+
+/// Codex's counter is cumulative, so skipped bytes used to land in whichever
+/// hour was read first. Read forward, each hour gets its own usage.
+private func codexLine(_ total: Int64, _ stamp: String, padding: Int = 0) -> Data {
+    Data((#"{"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"token_count","pad":"\#(String(repeating: "x", count: padding))","info":{"total_token_usage":{"input_tokens":\#(total),"output_tokens":0,"total_tokens":\#(total)}}}}"# + "\n").utf8)
+}
+private func codexScanner(_ root: URL) -> AgentScanner {
+    AgentScanner(providers: [CodexProvider(root: root.path), GenericProvider()], roots: [(.codex, root.path)])
+}
+private func codexFile(_ root: URL) throws -> URL {
+    let folder = root.appendingPathComponent("sessions/2026/11/24")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder.appendingPathComponent("rollout-2026-11-24T08-00-00-01234567-89ab-cdef-0123-456789abcdef.jsonl")
+}
+
+@Test func codexBacklogKeepsEachHoursTokens() throws {
+    let root = try tempDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+    let file = try codexFile(root)
+    var data = Data(), total: Int64 = 0
+    // 30 lines of 100 KB an hour: 6 MB over two hours.
+    for hour in ["08", "09"] {
+        for minute in 10..<40 { total += 100; data.append(codexLine(total, "2026-11-24T\(hour):\(minute):00Z", padding: 100_000)) }
+    }
+    try data.write(to: file)
+    let scan = codexScanner(root)
+    var chain = Chain(), hours: [Date: Int64] = [:]
+    for _ in 0..<5 {
+        for bucket in chain.scan(scan).usage { hours[bucket.hour, default: 0] += bucket.tokens[.codex] ?? 0 }
+    }
+    #expect(hours.sorted { $0.key < $1.key }.map(\.value) == [3000, 3000])
+    #expect(chain.sessionTokens == 6000)
+}
+
+/// Starting partway through a Codex transcript, the first total covers usage
+/// from before: it sets the starting point and adds nothing, however many
+/// scans pass before it shows up, and across a relaunch.
+@Test func codexFirstCounterAfterAGapIsOnlyABaseline() throws {
+    let root = try tempDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+    let file = try codexFile(root)
+    try codexLine(1_000_000, "2026-11-20T09:00:00Z").write(to: file)
+    var chain = Chain()
+    chain.scan(codexScanner(root))
+    #expect(chain.burn == 1_000_000, "read from the top, it all counts")
+    // Retention or the saved-session limit dropped the session; the offset stays.
+    chain.sessions = []; chain.burn = 0
+    try append(file, Data((#"{"timestamp":"2026-11-24T09:00:00Z","type":"event_msg","payload":{"type":"agent_message"}}"# + "\n").utf8))
+    chain.scan(codexScanner(root))
+    #expect(chain.identities[file.path]?.awaitsBaseline == true)
+    // Saved and loaded the way the store does it.
+    chain.identities = try JSONDecoder().decode([String: AgentFileID].self, from: JSONEncoder().encode(chain.identities))
+    try append(file, codexLine(1_500_000, "2026-11-24T10:00:00Z"))
+    chain.scan(codexScanner(root))
+    #expect(chain.burn == 0)
+    #expect(chain.sessionTokens == 1_500_000)
+    #expect(chain.sessions.first?.unpricedTokens == 1_500_000)
+    try append(file, codexLine(1_500_040, "2026-11-24T10:05:00Z"))
+    chain.scan(codexScanner(root))
+    #expect(chain.burn == 40)
+    #expect(chain.identities[file.path]?.awaitsBaseline == nil)
+}
+
+@Test func agentScanPassesOverALineLongerThanOneStep() throws {
+    let root = try tempDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("long.jsonl")
+    let long = Data((#"{"type":"user","text":""# + String(repeating: "x", count: AgentScanner.maxFileRead * 2 + 1000) + "\"}\n").utf8)
+    try (wideLine + long + wideLine).write(to: file)
+    var chain = Chain()
+    let scan = scanner(root)
+    for _ in 0..<5 { chain.scan(scan) }
+    #expect(chain.burn == 20)
+    #expect(chain.offsets[file.path] == Int64(wideLine.count * 2 + long.count))
+}
+
+/// A restored copy of a big transcript takes several scans to re-read; the
+/// old lines stay uncounted in every one of them, not just the first.
+@Test func replacedLargeTranscriptIsNotCountedAgainInLaterSteps() throws {
+    let root = try tempDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("r.jsonl")
+    let count = AgentScanner.maxFileRead * 2 / wideLine.count + 5
+    var big = Data()
+    for _ in 0..<count { big.append(wideLine) }
+    try big.write(to: file)
+    var chain = Chain()
+    for _ in 0..<4 { chain.scan(scanner(root)) }
+    #expect(chain.burn == Int64(count) * 10)
+    let newer = Data(String(decoding: wideLine, as: UTF8.self).replacingOccurrences(of: "T10:00", with: "T11:00").utf8)
+    let copy = root.appendingPathComponent("copy.tmp")
+    try (big + newer).write(to: copy)
+    try FileManager.default.removeItem(at: file)
+    try FileManager.default.moveItem(at: copy, to: file)
+    for _ in 0..<5 { chain.scan(scanner(root)) }
+    #expect(chain.burn == Int64(count + 1) * 10)
+    #expect(chain.identities[file.path]?.countAfter == nil)
+}
+
+/// Many large files at once don't make one scan read them all.
+@Test func agentScanBoundsWhatOneScanReads() throws {
+    let root = try tempDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+    let lines = AgentScanner.maxFileRead / wideLine.count
+    var data = Data()
+    for _ in 0..<lines { data.append(wideLine) }
+    let files = AgentScanner.maxScanRead / AgentScanner.maxFileRead + 4
+    for i in 0..<files { try data.write(to: root.appendingPathComponent("f\(i).jsonl")) }
+    let scan = scanner(root)
+    var chain = Chain()
+    #expect(chain.scan(scan).snapshot.catchingUp)
+    #expect(chain.offsets.values.reduce(0, +) <= Int64(AgentScanner.maxScanRead + AgentScanner.maxFileRead))
+    #expect(!chain.scan(scan).snapshot.catchingUp)
+    #expect(chain.burn == Int64(files * lines) * 10)
+}
+
+/// Working through old bytes isn't the transcript growing.
+@Test func readingABacklogDoesNotLookLikeAZombie() throws {
+    let root = try tempDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("z.jsonl")
+    var big = Data()
+    for _ in 0..<(AgentScanner.maxFileRead * 2 / wideLine.count + 5) { big.append(wideLine) }
+    try big.write(to: file)
+    let scan = scanner(root)
+    var chain = Chain()
+    for step in 0..<4 { #expect(chain.scan(scan).sessions.first?.health == .ended, "scan \(step)") }
+    try append(file, wideLine)
+    #expect(chain.scan(scan).sessions.first?.health == .zombie)
 }
 
 @Test func agentScanCountsConcurrentAppendsExactly() throws {
     let root = try tempDirectory(); defer { try? FileManager.default.removeItem(at: root) }
     let file = root.appendingPathComponent("race.jsonl")
     FileManager.default.createFile(atPath: file.path, contents: nil)
-    // Short enough that the whole run stays under the 2 MB tail cap.
+    // Short enough that the whole run stays under one 2 MB step.
     let line = Data((#"{"type":"a","ts":1795514400,"usage":{"input":7,"output":3}}"# + "\n").utf8)
     let lines = 20_000
     let scan = scanner(root)

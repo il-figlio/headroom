@@ -5,8 +5,8 @@ import FoundationNetworking
 
 // MARK: - Claude (Anthropic subscription quota via the OAuth usage endpoint)
 
-/// Reads Claude Code's sign-in (its credentials file, or its login-Keychain
-/// item read with UI disabled) or Ante's single OAuth file, and calls
+/// Reads Claude Code's sign-in (its credentials file, or, once the user
+/// connects it, its login-Keychain item) or Ante's single OAuth file, and calls
 /// `api.anthropic.com/api/oauth/usage` as Headroom (its own User-Agent, the
 /// same one the Codex request sends). Never refreshes or writes a token:
 /// Claude Code and Ante refresh their own records, and a poll re-reads them
@@ -21,7 +21,7 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
 
     static let signInChangedMessage = "Claude Code sign-in changed — refreshing"
     static let keychainPromptMessage =
-        "Claude Code's Keychain sign-in can't be read without a prompt. Run `claude` once, or turn off Keychain use in Settings."
+        "Claude Code's Keychain sign-in needs your OK again. Press Connect in Settings → Limits."
     static let missingMessage = "No Claude sign-in found — run `claude` to sign in."
     static func expiredMessage(_ origin: Origin) -> String {
         "Claude sign-in expired — run `\(origin.command)` to sign in again."
@@ -151,13 +151,19 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
         state.forget()
     }
 
-    /// "Use Claude Code's Keychain sign-in" was turned off: drops a token
+    /// Claude Code was disconnected in Settings: drops a token
     /// read from the Keychain, and the last good reading fetched with one,
     /// right away, so neither waits in memory for a fetch that may never
     /// come (the source isn't polled without another sign-in). A file
     /// sign-in's token and readings are kept. A fetch that is using a
     /// Keychain token as the setting goes off drops what it got on landing.
-    public func forgetKeychainSignIn() {
+    ///
+    /// Returns true unless the last good reading is known to come from a
+    /// file sign-in: the Claude Code reading on screen or in the cache may
+    /// then have been fetched with the Keychain token (it may also date from
+    /// an earlier launch, whose origin isn't known) and must go as well.
+    @discardableResult
+    public func forgetKeychainSignIn() -> Bool {
         lock.lock(); defer { lock.unlock() }
         if cachedCredentials?.origin == .keychain {
             cachedCredentials = nil
@@ -167,12 +173,51 @@ public final class ClaudeQuotaSource: QuotaSource, @unchecked Sendable {
             lastGoodOrigin = nil
             state.dropLastGood()
         }
+        return lastGoodOrigin == nil
     }
 
     /// Checks only: the origin of the cached credential, if any.
     var cachedOrigin: Origin? {
         lock.lock(); defer { lock.unlock() }
         return cachedCredentials?.origin
+    }
+
+    /// What pressing Connect gave.
+    public enum KeychainConnection: Equatable, Sendable {
+        case connected
+        /// No "Claude Code-credentials" item: Claude Code isn't signed in.
+        case notSignedIn
+        /// The user chose Deny or Cancel, or macOS refused the read.
+        case declined
+        case failed(String)
+    }
+
+    /// The user pressed Connect: one secret read with macOS free to ask.
+    /// A usable token is cached like any other read, so the next poll uses
+    /// it without touching the Keychain; once the item changes (Claude Code
+    /// renews its sign-in), reads go back through the no-prompt preflight.
+    /// The caller turns Keychain use on first, so `stamp` includes the item.
+    public func connectKeychain(home: URL) -> KeychainConnection {
+        let current = stamp(home: home)
+        switch keychain.readSecretWithConsent() {
+        case .found(let data):
+            guard var creds = Self.parse(data) else {
+                return .failed("Claude Code's Keychain sign-in isn't in a format Headroom reads.")
+            }
+            creds.origin = .keychain
+            if creds.isExpired(Date()) { return .failed(Self.expiredMessage(.keychain)) }
+            lock.lock()
+            cachedCredentials = creds
+            cachedStamp = current
+            failureStamp = nil
+            // Skip a Retry-After gate left by an earlier "needs your OK".
+            retryPending = true
+            lock.unlock()
+            return .connected
+        case .missing: return .notSignedIn
+        case .needsPrompt: return .declined
+        case .failed(let status): return .failed("Couldn't read Claude Code's Keychain sign-in (error \(status)).")
+        }
     }
 
     // MARK: Credentials
