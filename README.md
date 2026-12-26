@@ -17,6 +17,8 @@ History stays on your Mac.
   <img src="docs/scene-desktop.png" alt="Headroom's panel opening from the menu bar on a desktop display, with memory, disk, coding agents, and apps with Quit buttons, shown with demo data" width="51%">
 </p>
 
+[Using Linux? See Linux installation and configuration.](#linux)
+
 ## Download
 
 - **[Download the latest release](https://github.com/il-figlio/headroom/releases/latest)**
@@ -150,3 +152,36 @@ documentation and contains no CodexBar code. See
 
 [MIT](LICENSE). Headroom includes [Sparkle](https://sparkle-project.org),
 which has its own [license](Resources/Sparkle-LICENSE).
+
+## Linux
+
+Headroom for Linux is a background monitor for memory, disk space, and
+optional plan quotas. It requires Linux with `/proc` and Python 3.11 or newer.
+Desktop delivery can use `dbus-next` with a session notification daemon or
+`xmessage` on X11.
+
+From the repository root, install and enable the systemd user service:
+
+```sh
+install -Dm755 linux/headroom_linux.py ~/.local/bin/headroom-linux
+install -Dm644 linux/headroom.service ~/.config/systemd/user/headroom.service
+systemctl --user daemon-reload
+systemctl --user enable --now headroom.service
+```
+
+To customize thresholds and watched filesystems, copy
+[`linux/headroom.example.toml`](linux/headroom.example.toml) to
+`${XDG_CONFIG_HOME:-$HOME/.config}/headroom/config.toml`. Quota monitoring is
+off by default. To enable it, set `[quota]` `enabled = true` and supply a
+compatible local JSON file. Restart the service after changing config.
+
+To uninstall:
+
+```sh
+systemctl --user disable --now headroom.service
+rm ~/.config/systemd/user/headroom.service ~/.local/bin/headroom-linux
+systemctl --user daemon-reload
+```
+
+See the [Linux guide](linux/README.md) for the quota file format, desktop
+session setup, custom XDG locations, and the `headroomctl` fallback.
