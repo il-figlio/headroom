@@ -1,0 +1,12 @@
+[Unit]
+Description=Headroom Linux resource monitor
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/headroom-linux run
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target
