@@ -1,12 +1,13 @@
 import Foundation
 import Testing
-@testable import HeadroomCore
+@testable import HeadroomUpdates
 
 private let releaseZip = "https://github.com/il-figlio/headroom/releases/download/v0.9.0/Headroom-0.9.0-universal.zip"
 
 /// packaging/app.env is the single source of app values for the release scripts.
 private func packagingConfig() throws -> [String: String] {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    // <root>/Modules/HeadroomUpdates/Tests/HeadroomUpdatesChecks/<this file>
+    let root = (1...5).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
     let text = try String(contentsOf: root.appendingPathComponent("packaging/app.env"), encoding: .utf8)
     var values: [String: String] = [:]
     for line in text.split(separator: "\n") where !line.hasPrefix("#") {

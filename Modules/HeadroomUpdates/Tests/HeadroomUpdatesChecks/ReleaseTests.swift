@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import HeadroomCore
+@testable import HeadroomUpdates
 
 @Suite struct ReleaseTests {
     @Test func numericVersionComparison() throws {

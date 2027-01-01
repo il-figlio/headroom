@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Runs every test: the Swift Testing suites in Tests/HeadroomCoreChecks, the
-# package's only test target. Needs Command Line Tools or Xcode.
+# Runs every test: the Swift Testing suites in Tests/HeadroomCoreChecks and
+# Modules/HeadroomUpdates/Tests. Needs Command Line Tools or Xcode.
 # On a Command Line Tools-only Mac whose default SDK can't build SwiftUI macros,
 # pass an older SDK, e.g. SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 set -eu

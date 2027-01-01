@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import HeadroomCore
+@testable import HeadroomUpdates
 
 @Suite struct UpdatePolicyTests {
     @Test func feedIsThePublicRawAppcastOnMain() {
