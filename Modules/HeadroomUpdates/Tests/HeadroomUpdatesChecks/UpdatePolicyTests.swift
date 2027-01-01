@@ -41,6 +41,8 @@ import Testing
         #expect(UpdatePolicy.allowsDownloadRedirect(URL(string: "https://objects.githubusercontent.com/github-production-release-asset-2e65be/1/abc?X-Amz-Signature=x")))
         for value in ["http://release-assets.githubusercontent.com/a", "https://release-assets.githubusercontent.com/",
                       "https://release-assets.githubusercontent.com.evil.test/a", "https://evil.githubusercontent.com/a",
+                      "https://user:secret@release-assets.githubusercontent.com/a", "https://release-assets.githubusercontent.com:8443/a",
+                      "https://release-assets.githubusercontent.com/a?sig=x#fragment", "https://github.com/a",
                       "https://raw.githubusercontent.com/il-figlio/headroom/main/appcast.xml"] {
             #expect(!UpdatePolicy.allowsDownloadRedirect(URL(string: value)), "\(value)")
         }
