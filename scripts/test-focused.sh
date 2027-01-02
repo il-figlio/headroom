@@ -20,11 +20,13 @@
 #            the manifest changed, a tool or the SDK is missing, or the
 #            environment overrides the toolchain.
 # The direct path mirrors Modules/HeadroomUpdates/Package.swift by hand (two
-# targets, macOS 13, Swift 5 mode, debug with testing enabled). It is pinned to
+# targets, macOS 13, Swift 5 mode, debug with testing enabled, and the DEBUG and
+# SWIFT_PACKAGE conditions SwiftPM defines for a debug build). It is pinned to
 # that manifest's checksum below: change the manifest and this script falls back
 # to swiftpm until the flags here are brought in step and the checksum updated.
 set -eu
 setopt pipefail
+script="${0:A}"
 cd "${0:A:h:h}/Modules/HeadroomUpdates"
 if (( $# > 1 )) || [[ "${1:-}" == -* || ( $# -eq 1 && -z "${1:-}" ) ]]; then
   print -u2 "usage: ${0:t} [test-name-regex]"; exit 64
@@ -86,30 +88,47 @@ direct_inputs() {
 identity() {
   local -a st; local f out=
   for f; do zstat -A st -F %s.%N +mtime -- "$f" 2>/dev/null || return 1
-            out+="$f $st "; zstat -A st +size -- "$f"; out+="$st"$'\n'; done
+            out+="$f $st "; zstat -A st +size -- "$f" 2>/dev/null || return 1; out+="$st"$'\n'; done
   print -rn -- "$out"
+}
+
+# Sets $REPLY to the name, length and bytes of each file. An empty file has no
+# mapfile entry, which set -u would reject; a missing one is caught by identity.
+read_files() {
+  local f; REPLY=
+  for f; do REPLY+="== $f ${#mapfile[$f]-}"$'\n'"${mapfile[$f]-}"$'\n'; done
 }
 
 # build <name> <key> <recipe> <outputs...> -- <sources...>
 # Runs <recipe> <sources...> unless the stamp left by the last successful build
 # holds exactly this key, these sources byte for byte, and these output files.
 # The stamp is removed before compiling and written after, so an interrupted or
-# failed build can never be mistaken for a finished one. Leaves what the stamp
+# failed build can never be mistaken for a finished one. A source that changes
+# while the compiler runs fails the build with no stamp: the stamp would
+# otherwise describe bytes the compiler may not have read. Leaves what the stamp
 # holds in $built for builds that depend on this one.
 build() {
   local name=$1 key=$2 recipe=$3; shift 3
   local -a outputs; while [[ $1 != -- ]]; do outputs+=$1; shift; done; shift
-  local f want="$key"$'\n'
-  for f; do want+="== $f ${#mapfile[$f]}"$'\n'"${mapfile[$f]}"$'\n'; done
+  local before after; before="$(identity "$@")"   # taken before the bytes are read
+  read_files "$@"
+  local want="$key"$'\n'"$REPLY"
   local stamp=$direct/$name.stamp id
-  if [[ -f $stamp ]] && id="$(identity $outputs)" && [[ "${mapfile[$stamp]}" == "$want$id" ]]; then
+  if [[ -f $stamp ]] && id="$(identity $outputs)" && [[ "${mapfile[$stamp]-}" == "$want$id" ]]; then
     built="$want$id"; return 0
   fi
   rm -f $stamp
   $recipe "$@"
+  after="$(identity "$@")"
+  read_files "$@"
+  if [[ "$after" != "$before" || "$key"$'\n'"$REPLY" != "$want" ]]; then
+    print -u2 "${script:t}: $name sources changed during the build; nothing was recorded or run. Run again."
+    exit 1
+  fi
   id="$(identity $outputs)"
   built="$want$id"
-  print -rn -- "$built" > $stamp.tmp && mv -f $stamp.tmp $stamp
+  print -rn -- "$built" > $stamp.tmp
+  mv -f $stamp.tmp $stamp
 }
 
 compile_library() {
@@ -132,15 +151,18 @@ run_direct() {
   local direct=$scratch/direct
   local bundle=${direct:A}/HeadroomUpdatesChecks.dylib
   mkdir -p $direct
-  # One build at a time per checkout; a second run waits, then finds it current.
+  # One run at a time per checkout, held until this script exits so the bundle
+  # under test is never replaced mid-run; a second run waits, then finds it current.
   local lock_fd; : >> $direct/lock; zsystem flock -f lock_fd $direct/lock
   local arch=$CPUTYPE; [[ $arch == aarch64 ]] && arch=arm64
   local target=$arch-apple-macosx13.0
-  # Anything that changes what the compiler produces belongs in the key.
-  local -a common=(-target $target -sdk $sdk -swift-version 5 -Onone -g
+  # Anything that changes what the compiler produces belongs in the key. The key
+  # also holds this script, which covers the flags the recipes add themselves.
+  # -D DEBUG and -D SWIFT_PACKAGE are what `swift test` defines for a debug build.
+  local -a common=(-target $target -sdk $sdk -swift-version 5 -Onone -g -D DEBUG -D SWIFT_PACKAGE
                    -enable-testing -parse-as-library -wmo -module-cache-path $direct/ModuleCache)
   local tools; tools="$(identity $swiftc $helper $sdk/SDKSettings.json $frameworks/Testing.framework $plugins)"
-  local built key="direct 2"$'\n'"$tools"$'\n'"$common"
+  local built key="direct 3"$'\n'"$tools"$'\n'"$common"$'\n'"${mapfile[$script]}"
 
   local -a sources=(Sources/HeadroomUpdates/**/*.swift(N)) tests=(Tests/HeadroomUpdatesChecks/**/*.swift(N))
   (( $#sources && $#tests )) || { print -u2 "No Swift sources under $PWD."; exit 1 }
@@ -150,12 +172,11 @@ run_direct() {
   # Swift Testing half of the entry point SwiftPM generates for a test target.
   local entry=$direct/entry/TestEntryPoint.swift
   local entry_source=$'import Testing\n@main struct HeadroomFocusedTestRunner {\n  static func main() async { await Testing.__swiftPMEntryPoint() as Never }\n}'
-  if [[ ! -f $entry || "${mapfile[$entry]}" != "$entry_source"$'\n' ]]; then
+  if [[ ! -f $entry || "${mapfile[$entry]-}" != "$entry_source"$'\n' ]]; then
     mkdir -p $entry:h; print -r -- "$entry_source" > $entry
   fi
   # The key is the library's whole stamp: its key, sources and built files.
   build HeadroomUpdatesChecks "$built" compile_tests $bundle -- $tests $entry
-  zsystem flock -u $lock_fd
 
   local -a args=(--test-bundle-path $bundle $bundle --testing-library swift-testing)
   (( $# )) && args+=(--filter "$1")
