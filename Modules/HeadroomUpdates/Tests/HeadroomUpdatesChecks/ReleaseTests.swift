@@ -25,4 +25,14 @@ import Testing
         #expect(try GitHubRelease.newest(in: Data("[]".utf8)) == nil)
         #expect(throws: (any Error).self) { try GitHubRelease.newest(in: Data("{}".utf8)) }
     }
+
+    @Test func newestComparesTagsNumericallyAcrossPrefixesAndLengths() throws {
+        // Sorting the tags as text would pick "v0.9".
+        let data = Data("""
+        [{"tag_name":"v0.9","draft":false,"prerelease":false},
+         {"tag_name":"0.10.0","draft":false,"prerelease":false},
+         {"tag_name":"v0.2.10","draft":false,"prerelease":false}]
+        """.utf8)
+        #expect(try GitHubRelease.newest(in: data)?.tag_name == "0.10.0")
+    }
 }
