@@ -8,6 +8,10 @@ download.
 
 ## [Unreleased]
 
+### Changed
+- New app icon: a white pixel monitor with a green pulse, matching the other
+  Roguelite Labs apps. The menu bar mark is unchanged.
+
 ## [1.0.0]
 
 ### Added
