@@ -15,7 +15,8 @@ Sources/
 ├── CMemory/           C shim over kernel counters (host_statistics64, proc_pid_rusage, IOPOL)
 └── CSQLite/           Module map exposing the system libsqlite3
 
-Tests/HeadroomCoreChecks/  The tests: one Swift Testing target (scripts/check.sh)
+Modules/HeadroomUpdates/   Release ordering and update policy, with their own tests
+Tests/HeadroomCoreChecks/  Every other test (scripts/check.sh runs both targets)
 scripts/                   Build, sign, test, screenshot, and release scripts
 packaging/                 App values for the scripts, Homebrew cask template
 docs/                      Screenshots and longer documentation
@@ -66,8 +67,13 @@ Use whichever older SDK version you have.
 | --- | --- | --- |
 | `./scripts/verify.sh` | Three steps, with timings: every test (`check.sh`), a universal ad-hoc-signed build, and an offline release dry run. It does not run `test-quit.sh`. | Command Line Tools or Xcode |
 | `./scripts/verify.sh --quick` | Every test (`check.sh`) and nothing else | Command Line Tools or Xcode |
-| `./scripts/check.sh` | Every test: the Swift Testing suites in `Tests/HeadroomCoreChecks`, the package's only test target | Command Line Tools or Xcode |
+| `./scripts/check.sh` | Every test: the Swift Testing suites in `Tests/HeadroomCoreChecks` and `Modules/HeadroomUpdates/Tests` | Command Line Tools or Xcode |
 | `./scripts/test-quit.sh` | A separate manual check. Builds a disposable fixture app, launches it, and checks Quit and Force Quit against it with a debug build of Headroom | Command Line Tools or Xcode, and a logged-in desktop session |
+| `./scripts/test-focused.sh [regex]` | Development loop only: the `Modules/HeadroomUpdates` tests, built without the app, `HeadroomCore` or Sparkle. Use it for changes under that folder, or to `GITHUB_REPO` and `FEED_URL` in `packaging/app.env` | Command Line Tools or Xcode |
+
+`Modules/HeadroomUpdates` is both a standalone package and two targets in the
+root `Package.swift`, sharing one copy of the sources and tests.
+`HeadroomCore` re-exports it, so callers import only `HeadroomCore`.
 
 Run `verify.sh` before every push. There's no hosted CI, so this is the
 gate, and every test runs every time: there is no Xcode-only suite and
@@ -136,7 +142,7 @@ If a change affects what Headroom reads, stores, or sends, update
 - App icons are cached and `NSWorkspace.runningApplications` is read off the
   main thread. Keep it that way.
 - Add tests to `Tests/HeadroomCoreChecks` (Swift Testing) for anything in
-  the core target. Don't add an XCTest target: it needs full Xcode, so it
+  the core target, and to `Modules/HeadroomUpdates/Tests` for that module. Don't add an XCTest target: it needs full Xcode, so it
   wouldn't run on a Mac with only the Command Line Tools. Prefer fakes and
   in-memory stores over timing-dependent tests.
 - Add a line under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) for

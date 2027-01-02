@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Everything a change must pass before it lands on main or gets tagged. Runs on
 # this Mac; there is no hosted CI. The offline publish checks and the Swift
-# Testing target (Tests/HeadroomCoreChecks) need only the Command Line Tools.
+# Testing targets (HeadroomCoreChecks, HeadroomUpdatesChecks) need only the Command Line Tools.
 # Every test runs every time: no skips, no retries. Each step prints its wall
 # time so slow steps are visible.
 #

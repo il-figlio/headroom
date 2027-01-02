@@ -1,12 +1,13 @@
 import Foundation
 import Testing
-@testable import HeadroomCore
+@testable import HeadroomUpdates
 
 private let releaseZip = "https://github.com/il-figlio/headroom/releases/download/v0.9.0/Headroom-0.9.0-universal.zip"
 
 /// packaging/app.env is the single source of app values for the release scripts.
 private func packagingConfig() throws -> [String: String] {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    // <root>/Modules/HeadroomUpdates/Tests/HeadroomUpdatesChecks/<this file>
+    let root = (1...5).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
     let text = try String(contentsOf: root.appendingPathComponent("packaging/app.env"), encoding: .utf8)
     var values: [String: String] = [:]
     for line in text.split(separator: "\n") where !line.hasPrefix("#") {
@@ -64,4 +65,25 @@ func rejectsOtherArchiveLocations(_ value: String) {
     #expect(!UpdatePolicy.allowsDownloadRedirect(URL(string: "https://release-assets.githubusercontent.com.evil.test/a")))
     #expect(!UpdatePolicy.allowsDownloadRedirect(URL(string: "http://release-assets.githubusercontent.com/a")))
     #expect(!UpdatePolicy.allowsDownloadRedirect(URL(string: "https://raw.githubusercontent.com/il-figlio/headroom/main/appcast.xml")))
+}
+
+/// These checks are only ever built as a Swift package, and `#if DEBUG` code must
+/// be compiled exactly when the build is unoptimized, as SwiftPM arranges in debug
+/// and release alike. scripts/test-focused.sh calls the compiler itself and has
+/// to define the same conditions.
+@Test func compilationConditionsMatchSwiftPM() {
+    #if SWIFT_PACKAGE
+    let swiftPackage = true
+    #else
+    let swiftPackage = false
+    #endif
+    #if DEBUG
+    let debug = true
+    #else
+    let debug = false
+    #endif
+    var assertionsEvaluated = false
+    assert({ assertionsEvaluated = true; return true }())
+    #expect(swiftPackage)
+    #expect(debug == assertionsEvaluated)
 }
