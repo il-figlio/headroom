@@ -66,3 +66,24 @@ func rejectsOtherArchiveLocations(_ value: String) {
     #expect(!UpdatePolicy.allowsDownloadRedirect(URL(string: "http://release-assets.githubusercontent.com/a")))
     #expect(!UpdatePolicy.allowsDownloadRedirect(URL(string: "https://raw.githubusercontent.com/il-figlio/headroom/main/appcast.xml")))
 }
+
+/// These checks are only ever built as a Swift package, and `#if DEBUG` code must
+/// be compiled exactly when the build is unoptimized, as SwiftPM arranges in debug
+/// and release alike. scripts/test-focused.sh calls the compiler itself and has
+/// to define the same conditions.
+@Test func compilationConditionsMatchSwiftPM() {
+    #if SWIFT_PACKAGE
+    let swiftPackage = true
+    #else
+    let swiftPackage = false
+    #endif
+    #if DEBUG
+    let debug = true
+    #else
+    let debug = false
+    #endif
+    var assertionsEvaluated = false
+    assert({ assertionsEvaluated = true; return true }())
+    #expect(swiftPackage)
+    #expect(debug == assertionsEvaluated)
+}
